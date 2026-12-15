@@ -4,8 +4,12 @@
   // Browser geolocation is an unverified device report, not proof of presence.
   // A short acquisition window improves a fix without keeping GPS active forever.
   function create(options = {}) {
-    const geolocation = options.geolocation === undefined
-      ? (options.navigator || root.navigator)?.geolocation : options.geolocation;
+    let geolocation = options.geolocation;
+    if (geolocation === undefined) {
+      // Some embedded browsers block even reading the geolocation property.
+      try { geolocation = (options.navigator || root.navigator)?.geolocation; }
+      catch (_) { geolocation = null; }
+    }
     const now = options.now || Date.now;
     const schedule = options.setTimeout || root.setTimeout.bind(root);
     const cancel = options.clearTimeout || root.clearTimeout.bind(root);
@@ -102,21 +106,34 @@
       return fresh(fix, time) ? fix : null;
     }
 
-    function better(candidate, best) {
+    // Even with maximumAge: 0 a provider can deliver a cached first reading.
+    // Keep it only as a fallback; it mustn't end a watch before a new fix arrives.
+    function recent(fix, run) {
+      return fix.timestamp >= run.startedAt - 5000;
+    }
+
+    function better(candidate, run) {
+      const best = run.best;
       if (!best || !fresh(best)) return true;
+      if (recent(candidate, run) !== recent(best, run)) return recent(candidate, run);
       if (candidate.accuracy === null && best.accuracy !== null) return false;
       if (candidate.accuracy !== null && best.accuracy === null) return true;
       if (candidate.accuracy !== best.accuracy) return candidate.accuracy < best.accuracy;
       return candidate.timestamp >= best.timestamp;
     }
 
-    function start({ precise = true } = {}) {
+    function start({ precise = true, keepFresh = false } = {}) {
       if (active) finish(active, 'stopped', 'superseded', null, false);
       requestId++;
-      state = empty('acquiring');
+      // Automatic refresh may continue showing a still-valid fix while waiting,
+      // but never promote that previous fix to a result of this acquisition.
+      state = keepFresh && state.status === 'ready' && fresh(state)
+        ? { ...state, status: 'acquiring', pending: true }
+        : empty('acquiring');
+      const previousTimestamp = state.timestamp;
       let resolve;
       const promise = new Promise(done => { resolve = done; });
-      const run = { requestId, resolve, best: null, lastError: null, timer: null, watchId: null, done: false };
+      const run = { requestId, startedAt: now(), resolve, best: null, lastError: null, timer: null, watchId: null, done: false };
       active = run;
       emit();
       if (active !== run) return promise;
@@ -128,18 +145,18 @@
       const success = position => {
         if (active !== run || run.done) return;
         const candidate = decode(position);
-        if (!candidate) {
+        if (!candidate || (previousTimestamp !== null && candidate.timestamp <= previousTimestamp)) {
           run.lastError = { code: 'invalid-position', message: '未收到有效的新鲜定位，请重试' };
           if (!watching) finish(run, 'error', 'invalid-position', run.lastError);
           return;
         }
-        if (better(candidate, run.best)) {
+        if (better(candidate, run)) {
           run.best = candidate;
           state = { ...empty('acquiring'), ...candidate };
           emit();
         }
         if (active !== run || run.done) return;
-        if (!watching || !precise || run.best?.accuracy !== null && run.best?.accuracy <= targetAccuracy) {
+        if (!watching || !precise || (recent(run.best, run) && run.best.accuracy !== null && run.best.accuracy <= targetAccuracy)) {
           finish(run, 'ready', !watching ? 'one-shot' : precise ? 'precision-reached' : 'first-fix');
         }
       };

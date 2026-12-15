@@ -13,6 +13,7 @@ self.onmessage = async event => {
     for (let offset = 0; offset < blob.size; offset += chunkSize) {
       const end = Math.min(blob.size, offset + chunkSize);
       const chunk = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
+      if (chunk.byteLength !== end - offset) throw new Error('文件未完整读取');
       hash.update(chunk);
       self.postMessage({ kind: 'progress', loaded: end, total: blob.size });
     }

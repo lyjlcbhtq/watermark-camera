@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
 
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'evidence.js'), 'utf8');
@@ -70,6 +70,7 @@ test('cancel, deadline and worker failures always terminate their worker and rej
     ['module load failure', w => w.onerror({ preventDefault() {} }), 'NotSupportedError'],
     ['message decode failure', w => w.onmessageerror(), 'DataError'],
     ['malformed result', w => w.onmessage({ data: { kind: 'complete', sha256: 'wrong', size: 1 } }), 'DataError'],
+    ['digest is not a string', w => w.onmessage({ data: { kind: 'complete', sha256: [digest('a')], size: 1 } }), 'DataError'],
     ['reported hash failure', w => w.onmessage({ data: { kind: 'error' } }), 'DataError'],
   ]) {
     await t.test(name, async () => {
@@ -120,6 +121,7 @@ test('malformed records are rejected and altered files or metadata never gain au
   for (const record of [null, [], {}, { ...fixture(media), schemaVersion: 99 },
     { ...fixture(media), file: { ...fixture(media).file, size: -1 } },
     { ...fixture(media), file: { ...fixture(media).file, sha256: 'not-a-hash' } },
+    { ...fixture(media), file: { ...fixture(media).file, sha256: [digest(media)] } },
     { ...fixture(media), file: { ...fixture(media).file, algorithm: 'MD5' } }]) {
     await assert.rejects(api.verifyFile(new Blob([media]), record), { name: 'DataError' });
   }
@@ -159,7 +161,7 @@ before(async () => {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}/watermark-camera/`;
-  browser = await chromium.launch();
+  browser = await (process.env.TEST_WEBKIT ? webkit : chromium).launch();
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)); });
 
@@ -226,7 +228,15 @@ test('verify page rejects invalid JSON and displays matching user metadata as un
   assert.equal(await page.evaluate(() => window.metadataExecuted), undefined);
   assert.equal(await page.locator('#cancel-button').isVisible(), false);
   assert.equal(await page.locator('#verify-progress').isVisible(), false);
-  assert.ok(network.every(request => request.method === 'GET' && request.url.startsWith(origin)), 'no media or location upload');
+  // WebKit reports local Blob reads as GETs. Only permit those and our static
+  // worker dependencies, with no query string that could carry metadata.
+  const scripts = new Set(['evidence-worker.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/utils.js',
+    'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js'].map(name => origin + name));
+  assert.ok(network.every(request => {
+    const url = new URL(request.url);
+    const localBlob = url.protocol === 'blob:' && url.origin === new URL(origin).origin;
+    return request.method === 'GET' && (scripts.has(request.url) || localBlob);
+  }), 'no media or location upload');
   const changed = Buffer.from(media); changed[0] ^= 1;
   await page.locator('#media-file').setInputFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: changed });
   await page.click('#verify-button');
@@ -302,4 +312,62 @@ test('changing selection cancels the pending verification and late results canno
   assert.equal(await page.locator('#status').getAttribute('data-state'), 'mismatch');
   assert.equal(await page.locator('#status').textContent(), currentMessage);
   assert.equal(await page.locator('#verify-button').isEnabled(), true);
+});
+
+test('a stalled file-provider read can be cancelled or timed out, then retried without reselecting', async t => {
+  const page = await browserPage(t, true);
+  const media = Buffer.from('original recording');
+  await page.locator('#media-file').setInputFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: media });
+  await page.locator('#record-file').setInputFiles({ name: 'record.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture(media))) });
+  await page.evaluate(() => {
+    const nativeReader = window.FileReader;
+    const nativeTimeout = window.setTimeout.bind(window);
+    window.abortCount = 0;
+    window.setTimeout = (callback, delay, ...args) => {
+      if (delay === 30000) window.expireRead = callback;
+      return nativeTimeout(callback, delay, ...args);
+    };
+    window.FileReader = class {
+      readAsText() {}
+      abort() { window.abortCount++; this.onabort(); }
+    };
+    window.restoreReader = () => { window.FileReader = nativeReader; window.setTimeout = nativeTimeout; };
+  });
+  await page.click('#verify-button');
+  await page.click('#cancel-button');
+  assert.match(await page.locator('#status').textContent(), /已取消/);
+  assert.equal(await page.locator('#file-fields').isEnabled(), true);
+  await page.click('#verify-button');
+  await page.evaluate(() => window.expireRead());
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error');
+  assert.match(await page.locator('#status').textContent(), /读取校验记录超时/);
+  assert.equal(await page.evaluate(() => window.abortCount), 2);
+  assert.equal(await page.evaluate(() => window.hashWorkers.length), 0);
+  await page.evaluate(() => window.restoreReader());
+  await page.click('#verify-button');
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'match');
+});
+
+test('private record details stay collapsed until requested and are cleared on exit or manual reset', async t => {
+  const page = await browserPage(t, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const media = Buffer.from('original recording');
+  const record = { ...fixture(media), captureMetadata: { vehicle: 'private vehicle' } };
+  for (const reset of ['manual', 'pagehide']) {
+    await page.locator('#media-file').setInputFiles({ name: 'long filename '.repeat(10) + '.mp4', mimeType: 'video/mp4', buffer: media });
+    await page.locator('#record-file').setInputFiles({ name: 'record.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(record)) });
+    await page.click('#verify-button');
+    await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'match');
+    assert.equal(await page.locator('#metadata').isVisible(), false);
+    await page.click('#details summary');
+    assert.equal(await page.locator('#metadata').isVisible(), true);
+    assert.match(await page.locator('#metadata').textContent(), /private vehicle/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (reset === 'manual') await page.click('#clear-button');
+    else await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    assert.equal(await page.locator('#metadata').textContent(), '');
+    assert.equal(await page.locator('#details').isVisible(), false);
+    assert.equal(await page.locator('#status').getAttribute('data-state'), '');
+    assert.deepEqual(await page.locator('input').evaluateAll(inputs => inputs.map(input => input.files.length)), [0, 0]);
+  }
 });

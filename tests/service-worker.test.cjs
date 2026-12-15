@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.resolve(__dirname, '../sw.js'), 'utf8');
 const scope = 'https://example.test/watermark-camera/';
 const shell = ['index.html', 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
-const cacheName = (base = scope, version = 'v13') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
+const cacheName = (base = scope, version = 'v14') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
 
 function storage() {
   const entries = new Map();
@@ -17,6 +17,9 @@ function storage() {
     const url = typeof request === 'string' ? request : request.url;
     network.calls.push(url);
     if (network.offline) throw new TypeError('Network unavailable');
+    if (network.htmlFallback === url) return new Response('<html>missing</html>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
     return new Response(network.version + ':' + new URL(url).pathname, {
       status: network.missing === url ? 404 : 200
     });
@@ -51,10 +54,10 @@ function storage() {
   return { state, network, caches, fetch };
 }
 
-function worker(store, base = scope, version = 'v13') {
+function worker(store, base = scope, version = 'v14') {
   const handlers = new Map();
   const lifecycle = { skipWaiting: 0, claim: 0 };
-  vm.runInNewContext(source.replace("+ 'v13'", `+ '${version}'`), {
+  vm.runInNewContext(source.replace("+ 'v14'", `+ '${version}'`), {
     URL, Request,
     caches: store.caches,
     fetch: store.fetch,
@@ -103,6 +106,18 @@ test('a missing dependency rejects installation and preserves the working cache'
   assert.equal(store.state.entries.has(cacheName()), false);
   assert.equal(await store.state.entries.get(oldName).get(scope + 'index.html').text(), 'working page');
   assert.equal(app.lifecycle.skipWaiting, 0);
+});
+
+test('a 200 HTML fallback for an unavailable module cannot replace a working offline camera', async () => {
+  const store = storage();
+  const previous = worker(store, scope, 'v2');
+  await previous.dispatch('install');
+  store.network.htmlFallback = scope + 'vendor/noble-hashes/_md.js';
+  await assert.rejects(worker(store).dispatch('install'), /Incomplete app shell/);
+  assert.equal(store.state.entries.has(cacheName()), false);
+  store.network.offline = true;
+  const module = await previous.request(store.network.htmlFallback);
+  assert.equal(await module.text(), 'new:/watermark-camera/vendor/noble-hashes/_md.js');
 });
 
 test('failed installation cleanup preserves the original error', async () => {

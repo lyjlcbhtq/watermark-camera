@@ -1,7 +1,7 @@
 // Bump this version whenever an app-shell file changes.
 // CacheStorage is shared by every app on an origin, including separate Pages paths.
 const CACHE_PREFIX = 'watermark-camera-shell-' + encodeURIComponent(self.registration.scope) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v13';
+const CACHE_NAME = CACHE_PREFIX + 'v14';
 const APP_SHELL = ['index.html', 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const shellURL = name => new URL(name, self.registration.scope).href;
 
@@ -11,6 +11,14 @@ self.addEventListener('install', event => {
       const cache = await caches.open(CACHE_NAME);
       // addAll commits the complete shell together; a missing asset aborts installation.
       await cache.addAll(APP_SHELL.map(name => new Request(shellURL(name), { cache: 'reload' })));
+      // Some hosts serve a fallback page with HTTP 200 for a missing script.
+      // Keep the last working offline version in that case, too.
+      await Promise.all(APP_SHELL.filter(name => name.endsWith('.js')).map(async name => {
+        const response = await cache.match(shellURL(name));
+        if (!response || /^(?:text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get('Content-Type') || '')) {
+          throw new Error('Incomplete app shell: ' + name);
+        }
+      }));
     } catch (error) {
       // Failed installations must leave the working version and its cache intact.
       try { await caches.delete(CACHE_NAME); } catch (_) { /* Storage may be unavailable. */ }

@@ -6,6 +6,7 @@
   const schemaVersion = 1;
   const limitation = '本机记录未经过第三方认证。文件与记录匹配只能说明两者一致，不能证明拍摄时间、地点、来源真实，也不能证明记录未被重写。';
   const maxManifestBytes = 256 * 1024;
+  const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
   function fail(message, name = 'DataError') {
     return new DOMException(message, name);
@@ -42,7 +43,7 @@
           if (data?.kind === 'progress') {
             if (Number.isFinite(data.loaded) && data.loaded >= 0 && data.loaded <= blob.size) progress(data.loaded);
           } else if (data?.kind === 'complete') {
-            if (!/^[a-f0-9]{64}$/.test(data.sha256) || data.size !== blob.size) {
+            if (!validDigest(data.sha256) || data.size !== blob.size) {
               finish(fail('校验返回的数据无效'));
               return;
             }
@@ -87,7 +88,7 @@
     const manifest = {
       schema,
       schemaVersion,
-      toolVersion: '1.8.0',
+      toolVersion: '1.9.0',
       generatedAtDeviceMs: Date.now(),
       media,
       file: { algorithm: 'SHA-256', sha256: digest, ...file },
@@ -108,7 +109,7 @@
     const record = jsonCopy(value);
     if (!record || typeof record !== 'object' || Array.isArray(record) || record.schema !== schema ||
         record.schemaVersion !== schemaVersion || record.file?.algorithm !== 'SHA-256' ||
-        !/^[a-f0-9]{64}$/.test(record.file?.sha256) || !Number.isSafeInteger(record.file?.size) || record.file.size < 0) {
+        !validDigest(record.file?.sha256) || !Number.isSafeInteger(record.file?.size) || record.file.size < 0) {
       throw fail('校验记录格式无效或版本不受支持');
     }
     // This verifier never promotes an arbitrary JSON assertion to trusted status.

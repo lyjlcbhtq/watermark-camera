@@ -27,11 +27,11 @@
       --paper: #f5f7f2;
       --surface: #fff;
       --ink: #25372f;
-      --muted: #69786e;
+      --muted: #56685d;
       --line: #e3e9e1;
       --accent: #39765b;
       --accent-soft: #e7f1e8;
-      --camera-accent: #c6dfc4;
+      --camera-accent: #c6e9d3;
     }
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: var(--camera); color: var(--camera-text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
@@ -59,7 +59,7 @@
     #location-summary[data-precise="true"] { color: var(--accent); }
     .top-btn { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; color: #f3f5ef; background: #101512a6; }
     #mode-bar { position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 110px); left: 50%; transform: translateX(-50%); z-index: 10; display: flex; width: max-content; padding: 3px; gap: 4px; border-radius: 24px; background: #222b25; }
-    .mode-btn { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 88px; height: 34px; padding: 0 18px; border-radius: 21px; color: #b3c1b5; background: transparent; font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .mode-btn { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 88px; height: 40px; padding: 0 18px; border-radius: 21px; color: #b3c1b5; background: transparent; font-size: 13px; font-weight: 600; white-space: nowrap; }
     .mode-btn .ui-icon { width: 16px; height: 16px; }
     .mode-btn.active { color: #263d2e; background: var(--camera-accent); }
     #bottom-bar { position: absolute; bottom: 0; left: 0; right: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; padding: 12px 34px calc(env(safe-area-inset-bottom, 0px) + 16px); background: linear-gradient(transparent, #000b); text-shadow: 0 1px 3px #000; }
@@ -68,13 +68,26 @@
     #shutter-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 76px; height: 76px; flex-shrink: 0; border-radius: 50%; border: 2px solid #e8f0e3; background: transparent; }
     #shutter-btn .inner { width: 62px; height: 62px; border-radius: 50%; background: #e8f0e3; transition: transform .15s, border-radius .15s; }
     #shutter-btn:active .inner { transform: scale(.9); }
-    #shutter-btn.video-mode .inner { background: #d7776c; }
+    #shutter-btn.video-mode .inner { background: #fa665a; }
     #shutter-btn.recording { border-color: #ef9b8f; }
     #shutter-btn.recording .inner { width: 28px; height: 28px; border-radius: 7px; background: #ed8b7d; }
     #recording-timer { display: none; position: absolute; top: max(6px, var(--camera-safe-top)); left: 50%; transform: translateX(-50%); z-index: 10; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 16px; background: #3c2825e6; color: #ffc2b8; font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
-    #recording-audio-status { font-size: 10px; letter-spacing: 0; }
+    #recording-audio-status { font-size: 12px; letter-spacing: 0; }
     #recording-timer.show { display: flex; }
-    #recording-timer .dot { width: 5px; height: 5px; border-radius: 50%; background: #f29b8b; }
+    #recording-timer .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff7967; }
+
+    #recording-audio-status[data-state="silent"] { color: #ffe398; font-weight: 650; }
+    #timer-display { font-size: 15px; font-weight: 650; }
+    #capture-status { display: none; }
+    #mode-bar.busy { background: #151e1be8; box-shadow: inset 0 0 0 1px #ffffff24; overflow: hidden; }
+    #mode-bar.busy .mode-btn { visibility: hidden; }
+    #mode-bar.busy #capture-status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #mode-bar.busy::after { content: ''; position: absolute; bottom: 3px; left: 10%; width: 80%; height: 3px; border-radius: 3px; background: linear-gradient(to right, #ff8274 var(--progress, 0%), #ffffff24 var(--progress, 0%)); }
+    #mode-bar.near-limit { color: #ffe193; background: #563118; }
+    #bottom-bar.busy .bottom-btn { opacity: .55; }
+    #shutter-btn[aria-busy="true"] .inner { background: #e1e9db66; transform: scale(.78); }
+    #btn-gallery { position: relative; }
+    #btn-gallery[data-pending]::after { content: attr(data-pending); position: absolute; top: -3px; right: -5px; min-width: 21px; padding: 0 5px; border-radius: 12px; line-height: 21px; font-size: 12px; font-weight: 700; color: #422e0e; background: #ffd383; box-shadow: 0 0 0 2px #202418; }
 
     /* Light, scrollable sheets with one clear action in the header. */
     .panel-overlay { position: fixed; inset: 0; z-index: 50; background: rgba(11, 24, 16, .48); opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -166,6 +179,7 @@
 
     #toast { position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 176px); left: 50%; transform: translate(-50%, 8px); z-index: 100; max-width: calc(100% - 40px); width: max-content; padding: 12px 18px; border: 1px solid #dbe5d6; border-radius: 14px; background: #f3f8ed; color: #38553c; font-size: 12px; line-height: 1.6; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
     #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    body:has(#preview-modal.show) #toast { top: calc(env(safe-area-inset-top, 0px) + 68px); bottom: auto; }
     #loading-overlay { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 100px 32px 170px; background: var(--camera); opacity: 1; transition: opacity .2s; }
     #loading-overlay.hidden { opacity: 0; pointer-events: none; }
     .loading-camera { display: flex; align-items: center; justify-content: center; width: 72px; height: 72px; margin-bottom: 24px; border: 1px solid #405744; border-radius: 24px; background: #202c23; color: #a8c49c; }
@@ -176,6 +190,27 @@
     .loading-caption { margin-top: 9px; color: #93a68f; font-size: 11px; text-align: center; line-height: 1.8; }
     #camera-retry { margin-top: 22px; min-height: 44px; padding: 11px 22px; border-radius: 22px; background: var(--camera-accent); color: #29412c; font-size: 13px; font-weight: 600; }
     #loading-overlay.error .spinner, #loading-overlay.hidden .spinner, #loading-overlay.error .loading-caption { display: none; animation: none; }
+    .setting-jumps { display: flex; gap: 6px; margin-top: 13px; }
+    .setting-jumps button { flex: 1; min-height: 42px; border-radius: 11px; font-size: 14px; font-weight: 600; color: #29543f; background: #e3ece3; }
+    .setting-jumps button:active { background: #cde3d0; }
+    #watermark-panel { scroll-padding-top: 164px; }
+    #watermark-panel .sheet-header { padding-bottom: 12px; }
+    #watermark-panel .setting-group-title { color: var(--accent); font-size: 14px; font-weight: 650; }
+    .setting-group[tabindex]:focus { outline: none; }
+    #location-summary { margin-top: 12px; }
+    #new-inspection { margin-top: 10px; }
+    .toggle::after { content: ''; position: absolute; inset: -8px 0; }
+    #gallery-status[data-warning], .preview-save-hint[data-warning], .preview-recording-hint { background: #fff0d7; color: #704211; }
+    .preview-save-hint[data-warning], .preview-recording-hint { padding: 9px 12px; border-radius: 10px; text-align: left; font-size: 12px; }
+    .preview-heading small[data-warning] { color: #8c4b17; font-weight: 600; }
+    .preview-heading small { font-size: 11px; font-variant-numeric: tabular-nums; }
+    .preview-close { flex-shrink: 0; }
+    @media (max-width: 370px) {
+      .preview-header { gap: 8px; padding-inline: 12px; }
+      .preview-header > .ui-icon { display: none; }
+      .preview-actions { gap: 7px; padding-inline: 12px; }
+      .gallery-caption { font-size: 9px; padding: 6px 2px; }
+    }
     .panel::-webkit-scrollbar { width: 3px; }
     .panel::-webkit-scrollbar-thumb { background: #c9d5c5; border-radius: 3px; }
     @media (min-width: 600px) { .panel { max-width: 500px; margin: 0 auto; padding-left: 24px; padding-right: 24px; } }
@@ -185,12 +220,20 @@
       #mode-bar { top: max(6px, var(--camera-safe-top)); bottom: auto; left: calc((100% - 116px - var(--camera-safe-right)) / 2); }
       #bottom-bar { top: 0; left: auto; width: calc(116px + var(--camera-safe-right)); padding: 40px max(16px, var(--camera-safe-right)) 12px 16px; flex-direction: column; justify-content: center; gap: 14px; background: linear-gradient(90deg, transparent, #000a); }
       #recording-timer { top: max(6px, var(--camera-safe-top)); left: auto; right: calc(16px + var(--camera-safe-right)); transform: none; width: 84px; height: auto; min-height: 36px; padding: 4px; flex-wrap: wrap; justify-content: center; gap: 2px 5px; }
-      #recording-audio-status { flex-basis: 100%; text-align: center; line-height: 11px; }
+      #recording-audio-status { flex-basis: 100%; text-align: center; line-height: 13px; }
       .panel { max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); }
       .preview-header { padding-top: calc(env(safe-area-inset-top, 0px) + 8px); padding-bottom: 8px; }
       .preview-media { padding: 6px calc(260px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-left, 0px)); }
       .preview-actions { position: absolute; right: env(safe-area-inset-right, 0px); top: calc(64px + env(safe-area-inset-top, 0px)); bottom: env(safe-area-inset-bottom, 0px); width: 240px; max-height: none; padding: 12px; align-content: start; }
       #toast { bottom: 20px; }
+      #loading-overlay { padding: 52px calc(116px + var(--camera-safe-right)) 8px var(--camera-safe-left); }
+      .loading-camera { display: none; }
+      #watermark-panel { scroll-padding-top: 112px; }
+      #watermark-panel .panel-handle, #watermark-panel .panel-subtitle { display: none; }
+      #watermark-panel .panel-title { font-size: 19px; line-height: 38px; }
+      #watermark-panel .setting-jumps { margin-top: 6px; }
+      #watermark-panel .setting-jumps button { min-height: 38px; }
+      #watermark-panel .sheet-header { padding-block: 6px 10px; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
   </style>
@@ -223,8 +266,8 @@
   <div id="loading-overlay">
     <div class="loading-camera"><svg class="ui-icon" aria-hidden="true"><use href="#icon-camera"/></svg></div>
     <div class="spinner"></div>
-    <div class="loading-text">正在启动相机...</div>
-    <p class="loading-caption">让时间与地点，陪每一张照片留下。</p>
+    <div class="loading-text" role="status">正在启动相机...</div>
+    <p class="loading-caption">请允许相机权限，定位不影响拍摄。</p>
     <button id="camera-retry" hidden>重试打开相机</button>
   </div>
 
@@ -271,13 +314,14 @@
   <div id="mode-bar">
     <button class="mode-btn" data-mode="photo" aria-label="拍照模式">拍照</button>
     <button class="mode-btn active" data-mode="video" aria-label="录像模式">录像</button>
+    <span id="capture-status"></span>
   </div>
 
   <!-- 录像计时器 -->
   <div id="recording-timer">
     <span class="dot"></span>
     <span id="timer-display">00:00</span>
-    <span id="recording-audio-status"></span>
+    <span aria-live="polite" id="recording-audio-status"></span>
   </div>
 
   <!-- 底部控制 -->
@@ -299,19 +343,14 @@
       <div class="panel-handle"></div>
       <button type="button" class="panel-close" data-close-panel="watermark-panel" aria-label="完成水印设置">完成</button>
       <div class="panel-title">车况留证设置</div>
-      <p class="panel-subtitle">先拍全貌，再拍已有损伤；每段最长 3 分钟</p>
+      <p class="panel-subtitle">单段最长 5 分钟 · 64 MiB 达量即停</p>
+      <nav class="setting-jumps" aria-label="设置分组">
+        <button data-jump="job-group">本单</button><button data-jump="capture-group">拍摄</button>
+        <button data-jump="location-group">地点</button><button data-jump="stamp-group">水印</button>
+      </nav>
     </div>
 
-    <div class="setting-group">
-      <div class="setting-group-title">取景显示</div>
-      <div class="setting-row">
-        <span class="setting-label">预览方式</span>
-        <button class="setting-action-btn" id="btn-camera-fit" aria-label="完整画面，点击铺满预览" aria-pressed="false">完整画面</button>
-      </div>
-      <p class="setting-hint quality-hint" id="camera-view-hint">完整画面保留所有取景边缘；也可点按切换为铺满预览。保存的原文件始终保留完整画面。</p>
-    </div>
-
-    <div class="setting-group">
+    <div class="setting-group" tabindex="-1" id="job-group">
       <div class="setting-group-title">本次车况记录</div>
       <div class="option-group" id="inspection-options">
         <button class="option-btn active" data-stage="before" aria-pressed="true">接车前</button>
@@ -323,48 +362,37 @@
       <p class="setting-hint quality-hint">绕车连续拍摄：车牌 → 车身四角 → 轮毂 → 已有划痕和凹陷。损伤先拍位置关系，再拍细节；检查光线与录音。</p>
       <p class="setting-hint quality-hint">车辆与订单标记为手动填写。本页刷新后会清空，避免误带入下一单。</p>
     </div>
-    <div class="setting-group provenance-note">
-      <div class="setting-group-title">记录与存证</div>
-      <p class="setting-hint">时间来自设备，位置来自浏览器；本机水印未经过滴滴或第三方认证。校验记录只能核对文件是否一致，不能证明拍摄信息真实。</p>
-      <a href="./verify.html" target="_blank" rel="noopener">核对视频与校验记录 ↗</a>
-    </div>
-
-    <div class="setting-group">
+    <div class="setting-group" tabindex="-1" id="capture-group">
       <div class="setting-group-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-camera"/></svg>拍摄画质</div>
       <p id="camera-quality">720P · 省电</p>
       <div class="option-group" id="quality-options">
         <button class="option-btn active" data-quality="eco" aria-pressed="true"><span class="quality-name">省电 <small>720p</small></span><span class="quality-detail">日常记录，轻盈省心</span></button>
         <button class="option-btn" data-quality="hd" aria-pressed="false"><span class="quality-name">清晰 <small>1080p</small></span><span class="quality-detail">保留更多画面细节</span></button>
       </div>
-      <p class="setting-hint quality-hint">默认使用省电画质。清晰模式更耗电，实际分辨率取决于设备。单段最长5分钟；文件较大或编码数据返回较慢时会提前结束，请检查成片后继续拍摄下一段。</p>
+      <p class="setting-hint quality-hint">清晰模式更耗电，也更快达到容量限制。实际分辨率取决于镜头。</p>
+      <div class="setting-row">
+        <span class="setting-label">录像时录音</span>
+        <button type="button" class="toggle on" id="toggle-audio" aria-label="录像时录音" aria-pressed="true"><span class="knob"></span></button>
+      </div>
+      <p class="setting-hint">关闭后不请求麦克风。录制时保持前台，锁屏或切换应用会结束本段。</p>
     </div>
 
     <div class="setting-group">
-      <div class="setting-group-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sliders"/></svg>显示内容</div>
+      <div class="setting-group-title">取景显示</div>
       <div class="setting-row">
-        <span class="setting-label">显示时间</span>
-        <button type="button" class="toggle on" id="toggle-time" aria-label="显示时间" aria-pressed="true"><span class="knob"></span></button>
+        <span class="setting-label">预览方式</span>
+        <button class="setting-action-btn" id="btn-camera-fit" aria-label="完整画面，点击铺满预览" aria-pressed="false">完整画面</button>
       </div>
-      <div class="setting-row">
-        <span class="setting-label">显示日期</span>
-        <button type="button" class="toggle on" id="toggle-date" aria-label="显示日期" aria-pressed="true"><span class="knob"></span></button>
-      </div>
+      <p class="setting-hint quality-hint" id="camera-view-hint">完整画面保留所有取景边缘；也可点按切换为铺满预览。保存的原文件始终保留完整画面。</p>
+    </div>
+
+    <div class="setting-group" tabindex="-1" id="location-group">
+      <div class="setting-group-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-location"/></svg>位置设置</div>
       <div class="setting-row">
         <span class="setting-label">显示地点</span>
         <button type="button" class="toggle on" id="toggle-location" aria-label="显示地点" aria-pressed="true"><span class="knob"></span></button>
       </div>
-      <div class="setting-row">
-        <span class="setting-label">自定义文字</span>
-        <button type="button" class="toggle" id="toggle-custom" aria-label="自定义文字" aria-pressed="false"><span class="knob"></span></button>
-      </div>
-      <div class="setting-row field-row">
-        <label class="setting-label" for="custom-text-input">自定义内容</label>
-        <input id="custom-text-input" type="text" aria-label="自定义内容" placeholder="写一句话，留在照片上" maxlength="40">
-      </div>
-    </div>
-
-    <div class="setting-group">
-      <div class="setting-group-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-location"/></svg>位置设置</div>
+      <p class="setting-hint quality-hint">开启时会向地图服务发送坐标以查询地址。关闭后停止定位和查询，新作品不记录位置。</p>
       <button id="location-summary" aria-label="刷新定位状态">正在定位</button>
       <div class="setting-row">
         <span class="setting-label">手动输入地址</span>
@@ -392,7 +420,33 @@
       <div class="setting-row" style="border-bottom:none;flex-direction:column;align-items:stretch;gap:6px;">
         <div id="poi-list" style="max-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
       </div>
-      <p class="setting-hint">默认显示中文地址和最近地点，也可从列表手选。附近地点仅供参考，请核对现场。</p>
+      <p class="setting-hint">定位较准时可显示邻近地点。手选地点会标记为未核验，请核对现场。</p>
+    </div>
+
+    <div class="setting-group provenance-note">
+      <div class="setting-group-title">文件核对 · v1.9.0</div>
+      <p class="setting-hint">时间来自设备，位置来自浏览器；本机水印未经平台认证。校验记录可能含车牌、订单和位置，只能核对文件是否一致，请谨慎分享。</p>
+      <a href="./verify.html" target="_blank" rel="noopener">核对视频与校验记录 ↗</a>
+    </div>
+
+    <div class="setting-group" tabindex="-1" id="stamp-group">
+      <div class="setting-group-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sliders"/></svg>显示内容</div>
+      <div class="setting-row">
+        <span class="setting-label">显示时间</span>
+        <button type="button" class="toggle on" id="toggle-time" aria-label="显示时间" aria-pressed="true"><span class="knob"></span></button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">显示日期</span>
+        <button type="button" class="toggle on" id="toggle-date" aria-label="显示日期" aria-pressed="true"><span class="knob"></span></button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">自定义文字</span>
+        <button type="button" class="toggle" id="toggle-custom" aria-label="自定义文字" aria-pressed="false"><span class="knob"></span></button>
+      </div>
+      <div class="setting-row field-row">
+        <label class="setting-label" for="custom-text-input">自定义内容</label>
+        <input id="custom-text-input" type="text" aria-label="自定义内容" placeholder="写一句话，留在照片上" maxlength="40">
+      </div>
     </div>
 
     <div class="setting-group">
@@ -435,14 +489,14 @@
       <div class="panel-handle"></div>
       <button type="button" class="panel-close" data-close-panel="gallery-panel" aria-label="关闭相册">完成</button>
       <div class="panel-title">我的相册</div>
-      <p class="panel-subtitle">每一张，都是生活的注脚</p>
+      <p class="panel-subtitle">本机作品 · 最近拍摄的排在前面</p>
     </div>
     <p id="gallery-status">作品保存在本机，请将重要作品另存到系统相册。</p>
     <div id="gallery-grid">
       <div class="gallery-empty">
         <div class="big-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-image"/></svg></div>
-        <div class="gallery-empty-title">等一张值得留下的照片</div>
-        <p class="gallery-empty-hint">拍下第一张，你的记录会出现在这里</p>
+        <div class="gallery-empty-title">暂无拍摄记录</div>
+        <p class="gallery-empty-hint">接车前和交车后拍摄的照片、视频会显示在这里</p>
       </div>
     </div>
   </div>
@@ -451,7 +505,7 @@
   <div id="preview-modal" role="dialog" aria-modal="true" aria-label="作品预览">
     <div class="preview-header">
       <button class="preview-close" id="preview-close" aria-label="关闭预览"><svg class="ui-icon" aria-hidden="true"><use href="#icon-arrow-left"/></svg></button>
-      <div class="preview-heading">作品预览<small>留住这一刻</small></div>
+      <div class="preview-heading">作品预览<small>正在读取作品…</small></div>
       <button id="preview-fullscreen" type="button" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-expand"/></svg>全屏观看</button>
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-image"/></svg>
     </div>
@@ -489,7 +543,6 @@
   let isRecording = false;
   let useFrontCamera = false;
   let stream = null;
-  let mediaRecorder = null;
   let recordingCanvas = null;
   let recordingCtx = null;
   let animFrameId = null;
@@ -518,7 +571,9 @@
   const MAX_ENCODER_WAIT_MS = 3 * 60 * 1000;
   let microphoneStream = null;
   let videoFrameId = null;
-  let watermarkCanvas = null;
+  let previewInk = null;
+  let lastPreviewLayout = '';
+  let cancelCameraWait = null;
   let watermarkRevision = 0;
   let lastWatermarkState = '';
   let lastPreviewKey = '';
@@ -547,12 +602,13 @@
     color: 'white',
     size: 'sm',
     quality: 'eco',
+    recordAudio: true,
   };
   const preferencesKey = `watermark-camera-settings:${new URL('./', location.href).pathname}`;
   let lastPreferences = '';
   try {
     const saved = JSON.parse(localStorage.getItem(preferencesKey) || '{}');
-    for (const key of ['showTime', 'showDate', 'showLocation', 'showCustom', 'useManualAddr']) {
+    for (const key of ['showTime', 'showDate', 'showLocation', 'showCustom', 'useManualAddr', 'recordAudio']) {
       if (typeof saved?.[key] === 'boolean') wmState[key] = saved[key];
     }
     if (typeof saved?.customText === 'string') wmState.customText = saved.customText.slice(0, 40);
@@ -599,7 +655,11 @@
 
   function updateWatermarkOverlay() {
     const qualityLabel = $('camera-quality');
-    const qualityText = `${wmState.quality === 'hd' ? '1080P · 清晰' : '720P · 省电'} · ${inspection.stage === 'after' ? '交车后' : '接车前'}`;
+    const size = recordingCanvas && isRecording ? recordingCanvas : cameraReady() ? captureSize() : null;
+    const qualityText = `${wmState.quality === 'hd' ? '1080P · 清晰' : '720P · 省电'}` +
+      (size ? ` · 当前输出 ${size.width} × ${size.height}` : ' · 等待相机');
+    const modeLabel = wmState.recordAudio ? '录像' : '无声录像';
+    if (modeBtns[1].textContent !== modeLabel) modeBtns[1].textContent = modeLabel;
     if (qualityLabel && qualityLabel.textContent !== qualityText) qualityLabel.textContent = qualityText;
     const watermarkState = JSON.stringify({ ...wmState, inspection, selectedPoi, locationText: locationWatermarkText(), locationError, clockShift: activeCaptureContext?.clockShiftDetected });
     if (watermarkState !== lastWatermarkState) {
@@ -623,7 +683,7 @@
     const setEl = (id, val) => {
       const el = $(`${id}-${p}`);
       if (el) {
-        el.textContent = val;
+        if (el.textContent !== val) el.textContent = val;
         el.style.display = val ? '-webkit-box' : 'none';
       }
     };
@@ -632,14 +692,6 @@
     setEl('wm-date', wmState.showDate ? formatDate() : '');
     setEl('wm-location', wmState.showLocation ? locationWatermarkText() : '');
     setEl('wm-custom', wmState.showCustom && wmState.customText ? wmState.customText : '');
-
-    // 颜色 / 大小
-    const overlay = $('watermark-overlay');
-    ['white','yellow','red','blue','green','orange'].forEach(c => overlay.classList.remove(`wm-color-${c}`));
-    overlay.classList.add(`wm-color-${wmState.color}`);
-
-    ['sm','md','lg','xl'].forEach(s => overlay.classList.remove(`wm-size-${s}`));
-    overlay.classList.add(`wm-size-${wmState.size}`);
 
     updateLocationHint();
     renderWatermarkPreview();
@@ -680,41 +732,68 @@
   const pagesMapKey = 'b6045d9bbac9de8d8642a71580218562';
   let addressPending = false;
   let locationController = null;
-  const locationService = LocationService.create({ onUpdate: snapshot => {
-    locationPending = snapshot.pending;
-    locationError = snapshot.status === 'error';
-    const changed = currentLocation?.timestamp !== snapshot.timestamp || currentLocation?.lat !== snapshot.lat || currentLocation?.lng !== snapshot.lng;
-    currentLocation = snapshot.lat === null ? null : { ...snapshot };
-    if (!currentLocation) {
-      locationAddress = '';
-      addressPending = false;
-      window._geoSource = '';
-    } else if (changed) {
-      locationAddress = '';
-      window._geoSource = '';
-    }
-    if (activeCaptureContext && ['ready', 'error'].includes(snapshot.status)) {
-      const samples = activeCaptureContext.locationSamples;
-      if (samples.length < 64) samples.push({ elapsedMs: Math.round(performance.now() - activeCaptureContext.monotonicStart), ...captureLocationSnapshot() });
-    }
-    updateWatermarkOverlay();
-  } });
+  const IDLE_PREVIEW_MS = 3 * 60 * 1000;
+  let idlePaused = false;
+  let lastActivity = performance.now();
 
-  function startLocation(precise = true) {
-    if (locationPending) return;
-    if (document.hidden) { locationNeedsResume = true; return; }
-    locationNeedsResume = false;
-    lastLocationAttemptAt = performance.now();
-    const generation = ++locationGeneration;
-    locationController?.abort();
-    locationController = null;
+  function clearMapResult() {
+    locationAddress = '';
     nearByPois = [];
     selectedPoi = '';
     wmState.usePoi = false;
     $('toggle-poi').classList.remove('on');
     renderPoiList();
+  }
+
+  function logLocationSample() {
+    const context = activeCaptureContext;
+    if (!context || context.endedAtDeviceMs !== undefined || context.locationSamples.length >= 64) return;
+    context.locationSamples.push({
+      elapsedMs: Math.round(performance.now() - context.monotonicStart),
+      ...captureLocationSnapshot(),
+    });
+  }
+
+  const locationService = LocationService.create({ onUpdate: snapshot => {
+    locationPending = snapshot.pending;
+    locationError = snapshot.status === 'error';
+    const changed = currentLocation?.timestamp !== snapshot.timestamp || currentLocation?.lat !== snapshot.lat || currentLocation?.lng !== snapshot.lng;
+    currentLocation = snapshot.lat === null ? null : { ...snapshot };
+    if (!currentLocation || changed) clearMapResult();
+    if (['ready', 'error'].includes(snapshot.status)) logLocationSample();
+    updateWatermarkOverlay();
+  } });
+
+  function stopLocation() {
+    locationGeneration++;
+    locationController?.abort();
+    locationController = null;
+    addressPending = false;
+    locationService.stop();
+  }
+
+  function pauseLocationSampling() {
+    if (!locationPending && !addressPending) return;
+    locationNeedsResume = true;
+    // GPS may already have produced a good fix. Cancelling a pending map
+    // request must not discard that fix or make it look like GPS failed.
+    if (locationPending) stopLocation();
+    else locationController?.abort();
+  }
+
+  function startLocation({ automatic = false } = {}) {
+    if (!wmState.showLocation || locationPending) return;
+    if (automatic && ['permission-denied', 'unsupported'].includes(locationService.getSnapshot().error?.code)) return;
+    if (!cameraWanted()) { locationNeedsResume = true; return; }
+    locationNeedsResume = false;
+    lastLocationAttemptAt = performance.now();
+    const generation = ++locationGeneration;
+    const previousChoice = wmState.usePoi ? selectedPoi : '';
+    locationController?.abort();
+    locationController = null;
+    addressPending = false;
     // The address request follows acquisition; neither GPS nor a map API blocks camera startup.
-    locationService.start({ precise }).then(async snapshot => {
+    locationService.start({ keepFresh: automatic }).then(async snapshot => {
       if (generation !== locationGeneration || document.hidden || snapshot.lat === null || snapshot.stale) return;
       if (!navigator.onLine) return;
       const controller = new AbortController();
@@ -722,12 +801,23 @@
       addressPending = true;
       updateWatermarkOverlay();
       const timeout = setTimeout(() => controller.abort(), 5000);
+      function endLookup() {
+        clearTimeout(timeout);
+        if (generation !== locationGeneration || locationController !== controller) return;
+        locationController = null;
+        addressPending = false;
+        renderPoiList();
+        if (locationAddress || nearByPois.length) logLocationSample();
+        updateWatermarkOverlay();
+      }
+      // Some fetch wrappers never settle, or deliver a response after abort.
+      controller.signal.addEventListener('abort', endLookup, { once: true });
       try {
         const gcj = wgs84ToGcj02(snapshot.lat, snapshot.lng);
         const directMap = location.hostname === 'lyjlcbhtq.github.io';
         const url = directMap ? new URL('https://restapi.amap.com/v3/geocode/regeo') : new URL('./api/reverse-geocode', location.href);
         if (directMap) {
-          url.search = new URLSearchParams({ key: pagesMapKey, location: `${gcj.lng},${gcj.lat}`,
+          url.search = new URLSearchParams({ key: pagesMapKey, location: `${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)}`,
             output: 'JSON', radius: '500', extensions: 'all' }).toString();
         } else {
           url.searchParams.set('longitude', String(gcj.lng));
@@ -735,11 +825,11 @@
         }
         const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
         const data = response.ok ? await response.json() : null;
-        if (generation !== locationGeneration) return;
+        if (generation !== locationGeneration || controller.signal.aborted || locationService.getSnapshot().stale) return;
         if (data?.status === '1' && data.regeocode) {
           const rg = data.regeocode;
           const ac = rg.addressComponent || {};
-          const text = value => typeof value === 'string' ? value : '';
+          const text = value => typeof value === 'string' ? value.trim() : '';
           const distance = value => {
             if (typeof value !== 'number' && typeof value !== 'string') return null;
             if (typeof value === 'string' && !value.trim()) return null;
@@ -748,79 +838,109 @@
           };
           const parts = [text(ac.province), text(ac.city), text(ac.district), text(ac.township), text(ac.streetNumber?.street) + text(ac.streetNumber?.number)];
           const address = text(rg.formatted_address) || parts.filter(Boolean).join(' ');
-          if (address) { locationAddress = address.slice(0, 120); window._geoSource = '地图估算'; }
-          nearByPois = (Array.isArray(rg.pois) ? rg.pois : Array.isArray(rg.aois) ? rg.aois : [])
-            .filter(p => p && text(p.name).trim())
-            .map(p => ({ name: text(p.name).slice(0, 80), dist: distance(p.distance),
-              addr: text(p.address).slice(0, 120), type: text(p.type) }))
+          locationAddress = address.slice(0, 120);
+          nearByPois = (Array.isArray(rg.pois) && rg.pois.length ? rg.pois : Array.isArray(rg.aois) ? rg.aois : [])
+            .filter(p => p && text(p.name))
+            .map(p => ({ name: text(p.name).slice(0, 80), dist: distance(p.distance) }))
             .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity)).slice(0, 20);
+          // Don't silently switch to a different POI during a walk around the car.
+          if (previousChoice && !wmState.useManualAddr && nearByPois.filter(p => p.name === previousChoice).length === 1) {
+            selectPoi(previousChoice);
+          }
         }
       } catch (_) { /* 坐标已可用；地址服务失败不阻断录像。 */ }
-      finally {
-        clearTimeout(timeout);
-        if (generation === locationGeneration) {
-          locationController = null;
-          addressPending = false;
-          renderPoiList();
-          updateWatermarkOverlay();
-        }
-      }
+      finally { endLookup(); }
     });
   }
 
   function refreshLocation() {
+    if (!wmState.showLocation) { showToast('请先开启“显示地点”'); return; }
     if (locationPending) { showToast('正在提高定位精度，请稍候'); return; }
     showToast('正在重新定位，请尽量在开阔处等待');
-    startLocation(true);
+    startLocation();
   }
 
-  function positionDescription() {
+  // Refresh shortly before a fix expires, only during recording or recent use.
+  // Leave idle previews and the gallery alone. Failed fixes retry less often.
+  function maintainLocation() {
+    if (!wmState.showLocation || locationPending || addressPending || !stream || !cameraWanted()) return;
+    const now = performance.now();
+    if (!isRecording && !locationNeedsResume && now - lastActivity > 30000) return;
     const fix = locationService.getSnapshot();
-    if (fix.lat === null) return fix.pending ? '定位中' : fix.error?.code === 'permission-denied' ? '定位被拒绝' : '定位暂不可用';
-    const accuracy = fix.accuracy === null ? '精度未知' : `估计误差±${Math.ceil(fix.accuracy)}米`;
-    return `${accuracy}${fix.stale ? ' · 位置已过期' : ''}`;
+    const retryAfter = fix.error ? 45000 : 20000;
+    if (locationNeedsResume || ((fix.stale || fix.ageMs >= 24000) && now - lastLocationAttemptAt >= retryAfter)) {
+      startLocation({ automatic: true });
+    }
+  }
+  for (const event of ['pointerdown', 'keydown', 'input', 'click']) {
+    document.addEventListener(event, () => { lastActivity = performance.now(); }, { passive: true });
   }
 
-  function locationWatermarkText() {
+  function positionDescription(fix) {
+    if (!wmState.showLocation) return '已关闭地点记录';
+    if (fix.lat === null) return fix.pending ? '定位中' : fix.error?.code === 'permission-denied' ? '定位被拒绝' : '定位暂不可用';
+    if (fix.stale) return fix.pending ? '位置已过期 · 正在更新' : '位置已过期';
+    return fix.accuracy === null ? '精度未知' : `估计误差±${Math.ceil(fix.accuracy)}米`;
+  }
+
+  function suggestedPoi(fix) {
+    const poi = nearByPois[0];
+    // A coarse area estimate or an unmeasured place isn't a vehicle address.
+    return !fix.stale && fix.accuracy !== null && fix.accuracy <= 100 &&
+      poi && poi.dist !== null && poi.dist <= 150 ? poi : null;
+  }
+
+  function locationWatermarkText(fix = locationService.getSnapshot()) {
+    if (!wmState.showLocation) return positionDescription(fix);
     let label = '';
     if (wmState.useManualAddr) label = `手填地址（未核验）：${wmState.manualAddr || '未填写'}`;
-    else if (wmState.usePoi && selectedPoi) label = `选定地点（未核验）：${selectedPoi}`;
-    else if (window._geoSource) label = `地图估算：${locationAddress}${nearByPois[0] ? `\n附近：${nearByPois[0].name}` : ''}`;
-    else if (currentLocation) label = addressPending ? '正在查询中文地址' : '中文地址暂不可用';
-    return [label, positionDescription()].filter(Boolean).join('\n');
+    else if (!fix.stale) {
+      if (wmState.usePoi && selectedPoi) label = `选定地点（未核验）：${selectedPoi}`;
+      else if (locationAddress) {
+        const nearby = suggestedPoi(fix);
+        label = `地图估算：${locationAddress}${nearby ? `\n附近：${nearby.name}（约${Math.round(nearby.dist)}米）` : ''}`;
+      } else label = addressPending ? '正在查询中文地址' : fix.pending ? '正在优化定位' : '中文地址暂不可用';
+    }
+    return [label, positionDescription(fix)].filter(Boolean).join('\n');
   }
 
   function updateLocationHint() {
     const fix = locationService.getSnapshot();
+    if (fix.stale && (locationAddress || nearByPois.length)) clearMapResult();
     const age = fix.timestamp === null ? '' : ` · 采样于 ${new Date(fix.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}（${Math.floor(fix.ageMs / 1000)}秒前）`;
-    $('location-status-hint').textContent = locationWatermarkText() + age;
+    $('location-status-hint').textContent = locationWatermarkText(fix) + age;
     const summary = $('location-summary');
     const quality = fix.accuracy === null ? '精度未知' : `±${Math.ceil(fix.accuracy)}米`;
-    const place = window._geoSource ? (wmState.usePoi && selectedPoi ? selectedPoi : nearByPois[0]?.name || locationAddress) : addressPending ? '查询中文地址中' : '中文地址暂不可用';
-    const label = fix.lat === null ? positionDescription() : fix.stale ? '位置已过期 · 点此更新' : `${place} · ${quality}${fix.pending ? ' · 优化中' : ''}`;
+    const place = selectedPoi || suggestedPoi(fix)?.name || locationAddress || (addressPending ? '查询中文地址中' : fix.pending ? '定位中' : '中文地址暂不可用');
+    const label = fix.lat === null ? positionDescription(fix) : fix.stale ? '位置已过期 · 点此更新' : `${place} · ${quality}${fix.pending ? ' · 优化中' : ''}`;
     if (summary.textContent !== label) summary.textContent = label;
-    summary.setAttribute('aria-label', `${label}，点击刷新定位`);
+    summary.setAttribute('aria-label', wmState.showLocation ? `${label}，点击刷新定位` : '已关闭地点记录，请先开启显示地点');
     summary.dataset.precise = String(fix.lat !== null && !fix.stale && fix.accuracy !== null && fix.accuracy <= 30);
   }
 
   // 本机采集记录只描述设备报告的信息，不提供来源认证。
   function captureLocationSnapshot() {
-    return { ...locationService.getSnapshot(), address: locationAddress || null,
-      addressSource: window._geoSource ? 'map-estimate' : null,
-      manualAddress: wmState.useManualAddr ? wmState.manualAddr : null,
-      selectedPlace: wmState.usePoi ? selectedPoi : null,
-      nearbyPlace: nearByPois[0] ? { name: nearByPois[0].name, distanceMeters: nearByPois[0].dist, source: 'map-nearby' } : null,
+    const fix = locationService.getSnapshot();
+    const valid = wmState.showLocation && !fix.stale;
+    return { ...fix, ...(!valid && { lat: null, lng: null, accuracy: null }),
+      address: valid && locationAddress || null,
+      addressSource: valid && locationAddress ? 'map-estimate' : null,
+      manualAddress: wmState.showLocation && wmState.useManualAddr ? wmState.manualAddr : null,
+      selectedPlace: valid && wmState.usePoi ? selectedPoi : null,
+      nearbyPlace: valid && nearByPois[0] ? { name: nearByPois[0].name, distanceMeters: nearByPois[0].dist, source: 'map-nearby' } : null,
       authenticated: false };
   }
 
   function createCaptureContext(type) {
     const context = {
       id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      type, appVersion: '1.8.0', processing: 'canvas-burned-watermark',
+      type, appVersion: '1.9.0', processing: 'canvas-burned-watermark',
       timeSource: 'device-clock-unverified', startedAtDeviceMs: Date.now(),
       timezoneOffsetMinutes: new Date().getTimezoneOffset(), monotonicStart: performance.now(),
       inspection: { ...inspection, source: 'user-entered-unverified' },
-      watermark: { ...wmState }, locationAtStart: captureLocationSnapshot(), locationSamples: [],
+      watermark: { ...wmState, customText: wmState.showCustom ? wmState.customText : '',
+        manualAddr: wmState.showLocation && wmState.useManualAddr ? wmState.manualAddr : '' },
+      locationAtStart: captureLocationSnapshot(), locationSamples: [],
       clockShiftDetected: false,
     };
     activeCaptureContext = context;
@@ -854,18 +974,30 @@
   }
 
 
+  function selectPoi(name) {
+    selectedPoi = name;
+    wmState.usePoi = Boolean(name);
+    $('toggle-poi').classList.toggle('on', wmState.usePoi);
+    if (wmState.usePoi) {
+      wmState.useManualAddr = false;
+      $('toggle-manual-addr').classList.remove('on');
+    }
+  }
+
   function renderPoiList() {
     const list = $('poi-list');
     const section = $('poi-section');
     if (!list || !section) return;
-    if (!nearByPois || nearByPois.length === 0) { section.style.display = 'none'; return; }
-    section.style.display = 'block';
     list.replaceChildren();
+    if (!nearByPois.length) { section.style.display = 'none'; return; }
+    section.style.display = 'block';
     nearByPois.forEach((p, i) => {
       const dist = p.dist;
       const distText = dist === null ? '距离未知' : dist > 1000 ? (dist/1000).toFixed(1)+'公里' : Math.round(dist)+'米';
       const button = document.createElement('button');
       button.className = `poi-item ${selectedPoi === p.name ? 'active' : ''}`;
+      button.disabled = isRecording || recordingStarting || recordingFinishing;
+      button.setAttribute('aria-pressed', String(selectedPoi === p.name));
       button.dataset.idx = i;
       const name = document.createElement('span');
       name.className = 'poi-name';
@@ -881,12 +1013,9 @@
       el.addEventListener('click', () => {
         const idx = parseInt(el.dataset.idx);
         const poi = nearByPois[idx];
-        if (!poi) return;
-        selectedPoi = poi.name;
-        wmState.usePoi = true;
-        $('toggle-poi').classList.add('on');
+        if (!poi || locationService.getSnapshot().stale) return;
+        selectPoi(poi.name);
         renderPoiList();
-        updateLocationHint();
         updateWatermarkOverlay();
       });
     });
@@ -900,7 +1029,7 @@
 
   function cameraReady() {
     const track = stream?.getVideoTracks()[0];
-    return cameraWanted() && track?.readyState === 'live' && !track.muted &&
+    return cameraWanted() && track?.readyState === 'live' && !track.muted && !video.paused &&
       video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
   }
 
@@ -910,6 +1039,7 @@
     overlay.classList.toggle('error', retry);
     overlay.querySelector('.loading-text').textContent = message;
     $('camera-retry').hidden = !retry;
+    $('camera-retry').textContent = idlePaused ? '继续取景' : '重试打开相机';
   }
 
   function releaseCamera() {
@@ -930,12 +1060,14 @@
     video.pause();
     video.srcObject = null;
     $('watermark-preview').width = $('watermark-preview').height = 0;
-    lastPreviewKey = '';
+    lastPreviewKey = lastPreviewLayout = '';
+    previewInk = null;
   }
 
   async function startCamera() {
     if (!cameraWanted() || cameraStarting || recordingFinishing || isCapturing) return;
     if (cameraReady()) return;
+    idlePaused = false;
     releaseCamera();
     const generation = cameraGeneration;
     cameraStarting = true;
@@ -950,14 +1082,22 @@
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('请通过 HTTPS 在 Safari 中打开');
       }
-      const acquired = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: useFrontCamera ? 'user' : 'environment',
-          width: { ideal: CAMERA_PROFILES[wmState.quality].width }, height: { ideal: CAMERA_PROFILES[wmState.quality].height },
-          frameRate: { ideal: CAMERA_FPS, max: CAMERA_FPS },
-        },
-        audio: false,
-      });
+      const profile = CAMERA_PROFILES[wmState.quality];
+      const constraints = {
+        facingMode: useFrontCamera ? 'user' : 'environment',
+        width: { ideal: profile.width }, height: { ideal: profile.height },
+        frameRate: { ideal: CAMERA_FPS, max: CAMERA_FPS },
+      };
+      let acquired;
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+      } catch (error) {
+        // Some cameras only offer 25/30 fps. Keep the compositor capped, even then.
+        if (error.name !== 'OverconstrainedError' || generation !== cameraGeneration || !cameraWanted()) throw error;
+        acquired = await navigator.mediaDevices.getUserMedia({
+          video: { ...constraints, frameRate: { ideal: CAMERA_FPS } }, audio: false,
+        });
+      }
       if (generation !== cameraGeneration || !cameraWanted()) {
         acquired.getTracks().forEach(track => track.stop());
         return;
@@ -985,7 +1125,11 @@
       video.srcObject = acquired;
       await video.play();
       if (generation !== cameraGeneration) return;
+      if (track.readyState !== 'live') { interrupted(); return; }
+      if (track.muted && cameraMuteTimer === null) track.onmute();
       $('loading-overlay').classList.add('hidden');
+      lastActivity = performance.now();
+      maintainLocation();
       renderWatermarkPreview();
     } catch (err) {
       if (generation !== cameraGeneration) return;
@@ -1001,6 +1145,18 @@
       }
     }
   }
+
+  // A foreground iOS interruption can pause the element without ending the track.
+  video.addEventListener('pause', () => {
+    if (!stream || !video.paused || cameraStarting || recordingStarting || isRecording ||
+        recordingFinishing || isCapturing || !cameraWanted()) return;
+    const generation = cameraGeneration;
+    video.play().catch(() => {
+      if (generation !== cameraGeneration || !video.paused || !cameraWanted() || isRecording) return;
+      releaseCamera();
+      setCameraMessage('取景已暂停，请重新打开相机', true);
+    });
+  });
 
   async function switchCamera() {
     if (isRecording || recordingStarting || recordingFinishing || isCapturing || cameraStarting) {
@@ -1066,28 +1222,38 @@
     return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
   }
 
-  function renderWatermarkPreview() {
+  function renderWatermarkPreview(forceLayout = false) {
     if (!stream || document.hidden || video.readyState < 2 || !video.videoWidth) return;
     const size = recordingCanvas && isRecording
       ? { width: recordingCanvas.width, height: recordingCanvas.height } : captureSize();
-    const frame = previewFrame(size.width, size.height);
     const layer = $('watermark-preview');
-    for (const element of [video, layer]) {
-      element.style.left = `${frame.stage.width / 2}px`;
-      element.style.top = `${frame.stage.height / 2}px`;
-      element.style.width = `${frame.width}px`;
-      element.style.height = `${frame.height}px`;
+    const layout = `${size.width}:${size.height}:${innerWidth}:${innerHeight}:${cameraViewMode}`;
+    const key = `${size.width}:${size.height}:${watermarkKey()}`;
+    if (forceLayout || layout !== lastPreviewLayout) {
+      const frame = previewFrame(size.width, size.height);
+      for (const element of [video, layer]) {
+        element.style.left = `${frame.stage.width / 2}px`;
+        element.style.top = `${frame.stage.height / 2}px`;
+        element.style.width = `${frame.width}px`;
+        element.style.height = `${frame.height}px`;
+      }
+      lastPreviewLayout = layout;
     }
+    if (!forceLayout && key === lastPreviewKey && previewInk) return;
     if (layer.width !== size.width || layer.height !== size.height) {
       layer.width = size.width;
       layer.height = size.height;
     }
-    const key = `${size.width}:${size.height}:${watermarkKey()}`;
-    if (key === lastPreviewKey) return;
-    lastPreviewKey = key;
     const ctx = layer.getContext('2d');
+    if (!ctx || ctx.isContextLost?.()) {
+      previewInk = null;
+      if (isRecording) stopRecording('render-error');
+      else showToast('水印暂时无法显示，请重试');
+      return;
+    }
     ctx.clearRect(0, 0, size.width, size.height);
-    drawWatermarkOnCanvas(ctx, size.width, size.height);
+    previewInk = drawWatermarkOnCanvas(ctx, size.width, size.height);
+    lastPreviewKey = key;
   }
 
   function watermarkKey() {
@@ -1099,8 +1265,10 @@
     const ratio = Math.min(width / video.videoWidth, height / video.videoHeight);
     const drawWidth = video.videoWidth * ratio;
     const drawHeight = video.videoHeight * ratio;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, width, height);
+    if (drawWidth < width - 0.01 || drawHeight < height - 0.01) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, width, height);
+    }
     ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
   }
 
@@ -1118,28 +1286,45 @@
     if (activeCaptureContext?.clockShiftDetected) entries.push('注意：设备时间发生跳变');
     entries.push('本机水印');
     const sizes = { sm: 13, md: 16, lg: 20, xl: 24 };
-    let fontSize = Math.max(8, Math.round(width * sizes[wmState.size] / 390));
-    let lines, padding, lineHeight;
+    const preferredSize = Math.max(8, Math.round(width * sizes[wmState.size] / 390));
     ctx.save();
-    // 按真实字宽换行，必要时缩小字体，让完整地址和自定义文字留在成片内。
-    do {
-      padding = Math.max(4, fontSize * 0.5);
-      lineHeight = fontSize * 1.35;
-      ctx.font = `600 ${fontSize}px -apple-system, "PingFang SC", "Helvetica Neue", sans-serif`;
-      lines = [];
+    // Fit whole lines first. Only split overflowing entries, using actual glyph widths.
+    const font = size => `600 ${size}px -apple-system, "PingFang SC", "Helvetica Neue", sans-serif`;
+    function measure(size) {
+      const padding = Math.max(4, size * 0.5);
+      const lineHeight = size * 1.35;
+      const room = bounds.width - padding * 2;
+      ctx.font = font(size);
+      const lines = [];
       for (const entry of entries) {
-        let line = '';
-        for (const character of Array.from(entry)) {
-          if (character === '\n' || (line && ctx.measureText(line + character).width > bounds.width - padding * 2)) {
-            lines.push(line);
-            line = character === '\n' ? '' : character;
-          } else line += character;
+        for (const part of entry.split('\n')) {
+          if (ctx.measureText(part).width <= room) { lines.push(part); continue; }
+          let line = '';
+          for (const character of part) {
+            if (line && ctx.measureText(line + character).width > room) {
+              lines.push(line);
+              line = '';
+            }
+            line += character;
+          }
+          if (line) lines.push(line);
         }
-        if (line) lines.push(line);
       }
-      if (lines.length * lineHeight + padding * 2 <= bounds.height || fontSize <= 8) break;
-      fontSize--;
-    } while (true);
+      return { fontSize: size, padding, lineHeight, lines, height: lines.length * lineHeight + padding * 2 };
+    }
+    let best = measure(preferredSize);
+    if (best.height > bounds.height) {
+      let low = 8, high = preferredSize - 1;
+      best = measure(low);
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        const candidate = measure(mid);
+        if (candidate.height <= bounds.height) { best = candidate; low = mid; }
+        else high = mid - 1;
+      }
+    }
+    const { fontSize, padding, lineHeight, lines } = best;
+    ctx.font = font(fontSize);
     const colorMap = { white: '#ffffff', yellow: '#ffd700', red: '#ff3b30', blue: '#5ac8fa', green: '#34c759', orange: '#ff9500' };
     ctx.fillStyle = colorMap[wmState.color] || '#ffffff';
     ctx.textBaseline = 'top';
@@ -1150,8 +1335,23 @@
     ctx.textAlign = right ? 'right' : 'left';
     const x = bounds.left + (right ? bounds.width - padding : padding);
     const y = bounds.top + (wmState.position.startsWith('b') ? bounds.height - padding - lines.length * lineHeight : padding);
-    lines.forEach((line, index) => ctx.fillText(line, x, y + index * lineHeight));
+    // A thin dark edge keeps white and yellow text readable on reflective paint.
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, fontSize * 0.10);
+    ctx.strokeStyle = 'rgba(0,0,0,.68)';
+    let widest = 0;
+    lines.forEach((line, index) => {
+      widest = Math.max(widest, ctx.measureText(line).width);
+      ctx.strokeText(line, x, y + index * lineHeight);
+      ctx.fillText(line, x, y + index * lineHeight);
+    });
     ctx.restore();
+    // Include the shadow and glyph overhang. Recording only copies these pixels.
+    const margin = Math.ceil(fontSize * 1.5 + 3);
+    const left = Math.max(0, Math.floor(x - (right ? widest : 0) - margin));
+    const top = Math.max(0, Math.floor(y - margin));
+    return [left, top, Math.min(width, Math.ceil(x + (right ? 0 : widest) + margin)) - left,
+      Math.min(height, Math.ceil(y + lines.length * lineHeight + margin)) - top];
   }
 
   // ==================== 拍照 ====================
@@ -1167,7 +1367,7 @@
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
-          if (blob) resolve(blob);
+          if (blob?.size) resolve(blob);
           else reject(new Error('无法生成照片'));
         }, 'image/jpeg', quality);
       } catch (error) {
@@ -1185,31 +1385,32 @@
     isCapturing = true;
     const captureContext = createCaptureContext('photo');
     const canvas = document.createElement('canvas');
-    const thumbnail = document.createElement('canvas');
+    syncAccessibility();
     try {
       // 设备可能忽略 ideal 分辨率，限制处理尺寸以免分配超大 iOS 画布。
       const size = captureSize();
       canvas.width = size.width;
       canvas.height = size.height;
-      const ctx = canvas.getContext('2d');
+      captureContext.outputSize = size;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx || ctx.isContextLost?.()) throw new Error('照片画布不可用');
       drawVideoFrame(ctx, canvas.width, canvas.height);
       drawWatermarkOnCanvas(ctx, canvas.width, canvas.height);
-      const thumbScale = Math.min(1, 240 / Math.max(canvas.width, canvas.height));
-      thumbnail.width = Math.max(1, Math.round(canvas.width * thumbScale));
-      thumbnail.height = Math.max(1, Math.round(canvas.height * thumbScale));
-      thumbnail.getContext('2d').drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
+      if (ctx.isContextLost?.()) throw new Error('照片绘制中断');
       endCaptureContext(captureContext);
       releaseCamera();
-      const [blob, smallBlob] = await Promise.all([
-        encodeCanvas(canvas, 0.9), encodeCanvas(thumbnail, 0.65).catch(() => null),
-      ]);
-      const stored = await addCapturedMedia('photo', blob, smallBlob, captureContext);
-      if (stored) showToast('拍照成功，已存入本机');
+      const original = encodeCanvas(canvas, wmState.quality === 'hd' ? 0.94 : 0.91);
+      let coverPromise = null;
+      try { coverPromise = window.VideoThumbnails?.fromCanvas(canvas); } catch (_) { /* Optional. */ }
+      const blob = await original;
+      canvas.width = canvas.height = 0;
+      await addCapturedMedia('photo', blob, null, captureContext, coverPromise);
     } catch (error) {
       showToast('拍照未完成，请重试');
     } finally {
-      canvas.width = canvas.height = thumbnail.width = thumbnail.height = 0;
+      canvas.width = canvas.height = 0;
       isCapturing = false;
+      syncAccessibility();
       releaseCaptureContext();
       if (cameraWanted()) startCamera();
     }
@@ -1218,7 +1419,7 @@
   // ==================== 录像 ====================
   function cancelRecordingFrames() {
     if (animFrameId !== null) cancelAnimationFrame(animFrameId);
-    if (videoFrameId !== null) video.cancelVideoFrameCallback(videoFrameId);
+    if (videoFrameId !== null) video.cancelVideoFrameCallback?.(videoFrameId);
     animFrameId = videoFrameId = null;
     clearInterval(timerInterval);
     timerInterval = null;
@@ -1233,7 +1434,7 @@
       clearTimeout(session.stopTimeout);
       clearTimeout(session.durationTimeout);
       clearTimeout(session.dataTimeout);
-      session.releaseAudioListeners?.();
+      session.releaseTrackListeners?.();
       if (session.wakeLock) {
         try { Promise.resolve(session.wakeLock.release()).catch(() => {}); } catch (_) { /* Already released. */ }
         session.wakeLock = null;
@@ -1250,13 +1451,12 @@
     canvasStream?.getTracks().forEach(track => track.stop());
     microphoneStream = canvasStream = null;
     if (recordingCanvas) recordingCanvas.width = recordingCanvas.height = 0;
-    if (watermarkCanvas) watermarkCanvas.width = watermarkCanvas.height = 0;
-    recordingCanvas = recordingCtx = watermarkCanvas = null;
-    mediaRecorder = null;
+    recordingCanvas = recordingCtx = null;
     isRecording = recordingStarting = recordingFinishing = false;
     timerEl.classList.remove('show');
     if ($('recording-audio-status')) $('recording-audio-status').textContent = '';
     shutterBtn.classList.remove('recording');
+    syncAccessibility();
   }
 
   async function finishRecording(session, interrupted = false) {
@@ -1271,7 +1471,9 @@
       microphoneTrackPresent: Boolean(session.recorder.stream?.getAudioTracks().length),
       outputMimeType: session.recorder.mimeType || null,
       stopReason: session.stopReason, durationLimitMs: MAX_RECORDING_MS,
-      byteLimit: MAX_RECORDING_BYTES,
+      byteLimit: MAX_RECORDING_BYTES, bytesReceived: session.recordedBytes,
+      targetFrameRate: CAMERA_FPS, usedFrameFallback: Boolean(session.frameFallback),
+      frameRecoveryAttempted: Boolean(session.recoveryAttempted),
     };
     let blob = null;
     try {
@@ -1290,13 +1492,16 @@
     releaseCamera();
     // 写入相册期间继续锁住快门，防止晚到的保存结果打断下一段录像。
     recordingFinishing = true;
+    syncAccessibility();
     try {
       if (!blob?.size) {
         showToast('录制未完成，请重试');
       } else if (await addCapturedMedia('video', blob, null, session.captureContext, coverPromise)) {
-        showToast(session.failed ? '录制中断，请检查已保留的片段' :
-          session.audioInterrupted ? '录制完成，期间声音曾中断，请检查录音' :
-          session.stopReason !== 'manual' ? '本段已自动结束，请检查成片；需要时继续下一段' : '录制完成');
+        // Successful saves already have a persistent size and status in the
+        // preview header. Only exceptional stops need an additional alert.
+        if (session.failed) showToast('录制中断，请检查已保留的片段');
+        else if (session.audioInterrupted) showToast('录制完成，期间声音曾中断，请检查录音');
+        else if (session.stopReason !== 'manual') showToast('本段已自动结束，请检查成片，需要时继续下一段');
       }
     } catch (error) {
       showToast('录像保存失败，请重试');
@@ -1305,6 +1510,28 @@
       syncAccessibility();
       if (cameraWanted()) startCamera();
     }
+  }
+
+  // Audio permission can temporarily mute or pause the iPhone video track.
+  // Wait for this specific camera only, and cancel on background or interruption.
+  function waitForCamera(track) {
+    if (cameraReady()) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => {
+        if (cancelCameraWait !== done) return;
+        clearTimeout(timeout);
+        track?.removeEventListener('unmute', check);
+        video.removeEventListener('playing', check);
+        cancelCameraWait = null;
+        resolve();
+      };
+      const check = () => { if (cameraReady()) done(); };
+      const timeout = setTimeout(done, 1500);
+      cancelCameraWait = done;
+      track?.addEventListener('unmute', check);
+      video.addEventListener('playing', check);
+      if (video.paused) video.play().then(check, () => {});
+    });
   }
 
   function acquireMicrophone() {
@@ -1352,74 +1579,156 @@
     if (isRecording || recordingStarting || recordingFinishing || isCapturing) return;
     if (!canKeepCapture()) return;
     if (!cameraReady()) { showToast('相机未就绪，请重试打开相机'); return; }
-    if (locationService.getSnapshot().stale) startLocation(true);
+    if (locationService.getSnapshot().stale) startLocation({ automatic: true });
     if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
       showToast('当前浏览器不支持录像，请更新 iOS 后使用 Safari');
       return;
     }
     recordingStarting = true;
+    syncAccessibility();
     const attempt = ++recordingAttempt;
+    const camera = stream;
+    const current = () => attempt === recordingAttempt && camera === stream && cameraWanted();
     try {
       // 仅录像时申请音频；权限拒绝时保留无声录像能力。
       let mic = null;
       try {
-        mic = await acquireMicrophone();
+        if (wmState.recordAudio) mic = await acquireMicrophone();
       } catch (error) {
         if (attempt === recordingAttempt) showToast('麦克风不可用，将录制无声视频');
       }
-      if (attempt !== recordingAttempt || !cameraReady()) {
+      if (!current()) {
         mic?.getTracks().forEach(track => track.stop());
-        if (attempt === recordingAttempt) recordingStarting = false;
+        if (attempt === recordingAttempt) { recordingStarting = false; syncAccessibility(); }
         return;
       }
       microphoneStream = mic;
+      if (!cameraReady()) await waitForCamera(camera.getVideoTracks()[0]);
+      if (attempt !== recordingAttempt) return;
+      if (!current() || !cameraReady()) {
+        cleanupRecording();
+        releaseCamera();
+        setCameraMessage('相机画面未恢复，请重新打开', true);
+        return;
+      }
       const captureContext = createCaptureContext('video');
       const size = captureSize();
       recordingCanvas = document.createElement('canvas');
       recordingCanvas.width = size.width;
       recordingCanvas.height = size.height;
       recordingCtx = recordingCanvas.getContext('2d', { alpha: false });
-      watermarkCanvas = document.createElement('canvas');
-      watermarkCanvas.width = recordingCanvas.width;
-      watermarkCanvas.height = recordingCanvas.height;
-      const watermarkCtx = watermarkCanvas.getContext('2d');
-      let lastFrame = -Infinity;
-      let frameClock = null;
-      let lastWatermarkKey = '';
+      if (!recordingCtx || recordingCtx.isContextLost?.()) throw new Error('录像画布不可用');
+      captureContext.outputSize = size;
+      const watermark = $('watermark-preview');
+      const inkContext = watermark.getContext('2d');
+      const videoTrack = camera.getVideoTracks()[0];
+      let watermarkSecond = -1;
+      const step = 1000 / CAMERA_FPS;
+      let lastTime = -Infinity, nextDue = 0, lastDrawAt = performance.now();
+      let fallback = typeof video.requestVideoFrameCallback !== 'function';
+      let recoveryAt = null, lastCheckAt = lastDrawAt;
+      const currentFrame = () => {
+        const frames = video.getVideoPlaybackQuality?.().totalVideoFrames || video.webkitDecodedFrameCount;
+        return frames > 0 ? frames : video.currentTime;
+      };
+      let lastSourceFrame = null;
+
+      function scheduleFrame() {
+        if (fallback) animFrameId = requestAnimationFrame(drawFrame);
+        else videoFrameId = video.requestVideoFrameCallback(drawFrame);
+      }
+
       function drawFrame(now, metadata) {
-        if (!isRecording || recordingSession !== session) return;
+        if (!isRecording || recordingSession !== session || (fallback && metadata)) return;
         try {
-          const clock = metadata && Number.isFinite(metadata.mediaTime) ? 'media' : 'animation';
-          const frameTime = clock === 'media' ? metadata.mediaTime * 1000 : now;
-          if (clock !== frameClock || frameTime < lastFrame) lastFrame = -Infinity;
-          frameClock = clock;
-          if (frameTime - lastFrame >= 1000 / CAMERA_FPS - 1 && video.readyState >= 2) {
-            lastFrame = frameTime;
-            const key = watermarkKey();
-            if (key !== lastWatermarkKey) {
-              watermarkCtx.clearRect(0, 0, watermarkCanvas.width, watermarkCanvas.height);
-              drawWatermarkOnCanvas(watermarkCtx, watermarkCanvas.width, watermarkCanvas.height);
-              lastWatermarkKey = key;
+          const time = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime * 1000 : now;
+          // Accumulate target times instead of discarding fractional intervals.
+          // Reset on media-clock discontinuities without catching up in bursts.
+          if (time < lastTime || time - lastTime > step * 3) nextDue = time;
+          lastTime = time;
+          if (time + 1 >= nextDue && !video.paused && video.readyState >= 2 &&
+              video.videoWidth && video.videoHeight && !videoTrack?.muted) {
+            const sourceFrame = fallback ? currentFrame() : time;
+            if (sourceFrame !== lastSourceFrame) {
+              lastSourceFrame = sourceFrame;
+              nextDue += (1 + Math.floor((time + 1 - nextDue) / step)) * step;
+              if (recordingCtx.isContextLost?.()) throw new Error('录像画布已中断');
+              // Preview and file share a single, full-resolution watermark layer.
+              const second = Math.floor(Date.now() / 1000);
+              if (watermarkSecond !== second) {
+                renderWatermarkPreview();
+                watermarkSecond = second;
+              }
+              if (recordingSession !== session || !isRecording) return;
+              if (!previewInk || !inkContext || inkContext.isContextLost?.()) throw new Error('水印不可用');
+              drawVideoFrame(recordingCtx, size.width, size.height);
+              recordingCtx.drawImage(watermark, ...previewInk, ...previewInk);
+              lastDrawAt = performance.now();
+              recoveryAt = null;
             }
-            drawVideoFrame(recordingCtx, recordingCanvas.width, recordingCanvas.height);
-            recordingCtx.drawImage(watermarkCanvas, 0, 0);
           }
-          if (video.requestVideoFrameCallback) videoFrameId = video.requestVideoFrameCallback(drawFrame);
-          else animFrameId = requestAnimationFrame(drawFrame);
+          scheduleFrame();
         } catch (error) {
           session.failed = true;
           stopRecording('render-error');
         }
       }
+
+      function checkFrames() {
+        if (!isRecording || recordingSession !== session || document.hidden) return;
+        if (videoTrack.readyState !== 'live' || !videoTrack.enabled) {
+          stopRecording('camera-interrupted');
+          return;
+        }
+        if (outputTrack.readyState !== 'live' || !outputTrack.enabled || recordingCtx.isContextLost?.()) {
+          stopRecording('render-error');
+          return;
+        }
+        const now = performance.now();
+        // Only count consecutive checks. A suspended event loop hasn't given
+        // the browser an opportunity to deliver any recovery callbacks yet.
+        const pollingGap = now - lastCheckAt;
+        lastCheckAt = now;
+        if (now - lastDrawAt < 1800) return;
+        if (recoveryAt !== null && pollingGap < 3000) {
+          if (now - recoveryAt >= 2200) stopRecording('frame-stalled');
+          return;
+        }
+        // A live audio track or dataavailable events alone cannot prove video progress.
+        recoveryAt = now;
+        session.recoveryAttempted = true;
+        if (video.paused) video.play().catch(() => {});
+        if (!fallback) {
+          if (videoFrameId !== null) video.cancelVideoFrameCallback?.(videoFrameId);
+          videoFrameId = null;
+          session.frameFallback = fallback = true;
+          lastTime = -Infinity;
+          lastSourceFrame = currentFrame();
+          scheduleFrame();
+        }
+      }
       // 首帧先绘制，避免录制开头出现空白。
       drawVideoFrame(recordingCtx, recordingCanvas.width, recordingCanvas.height);
       drawWatermarkOnCanvas(recordingCtx, recordingCanvas.width, recordingCanvas.height);
-      canvasStream = recordingCanvas.captureStream(CAMERA_FPS);
+      // The drawing loop already paces frames. A second, unsynchronized
+      // capture timer drops valid changes when the camera runs at 25/30 Hz.
+      try {
+        canvasStream = recordingCanvas.captureStream();
+      } catch (error) {
+        if (!['TypeError', 'NotSupportedError'].includes(error.name)) throw error;
+        canvasStream = recordingCanvas.captureStream(CAMERA_FPS);
+      }
+      const outputTrack = canvasStream.getVideoTracks()[0];
+      if (!outputTrack || outputTrack.readyState !== 'live') throw new Error('无可用录像画面');
       const audioTracks = (mic?.getAudioTracks() || []).filter(track => track.readyState === 'live');
       const combined = new MediaStream([
         ...canvasStream.getVideoTracks(), ...audioTracks,
       ]);
-      const types = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      // H.264 level must fit the actual encoded macroblock count, including portrait.
+      const blocks = Math.ceil(size.width / 16) * Math.ceil(size.height / 16);
+      const level = blocks <= 3600 ? '1F' : blocks <= 8192 ? '28' : null;
+      const types = ['video/mp4', audioTracks.length ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8', 'video/webm'];
+      if (level) types.unshift(`video/mp4;codecs=avc1.42E0${level}${audioTracks.length ? ',mp4a.40.2' : ''}`);
       const candidates = types.filter(type => {
         try { return typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(type); }
         catch (_) { return false; }
@@ -1463,7 +1772,6 @@
           };
           candidate.start(1000);
           session = candidateSession;
-          mediaRecorder = candidate;
           break;
         } catch (error) {
           lastFormatError = error;
@@ -1480,6 +1788,12 @@
       if (!session) throw lastFormatError || new Error('No recording format available');
       recordingStarting = false;
       isRecording = true;
+      session.frameFallback = fallback;
+      const renderLost = () => {
+        if (recordingSession === session && isRecording) stopRecording('render-error');
+      };
+      outputTrack.addEventListener('ended', renderLost);
+      recordingCanvas.addEventListener('contextlost', renderLost);
       let audioWasActive = false;
       const updateAudioStatus = () => {
         if (session !== recordingSession || session.finished || !isRecording) return;
@@ -1498,7 +1812,9 @@
       for (const track of audioTracks) {
         for (const event of ['mute', 'unmute', 'ended']) track.addEventListener(event, updateAudioStatus);
       }
-      session.releaseAudioListeners = () => {
+      session.releaseTrackListeners = () => {
+        outputTrack.removeEventListener('ended', renderLost);
+        recordingCanvas?.removeEventListener('contextlost', renderLost);
         for (const track of audioTracks) {
           for (const event of ['mute', 'unmute', 'ended']) track.removeEventListener(event, updateAudioStatus);
         }
@@ -1514,12 +1830,28 @@
         } catch (_) { /* Recording is still available if the platform refuses a wake lock. */ }
       }
       const startedAt = performance.now();
+      const reportProgress = () => {
+        const elapsed = performance.now() - startedAt;
+        const used = session.recordedBytes / (1024 * 1024);
+        const progress = Math.min(1, Math.max(elapsed / MAX_RECORDING_MS, session.recordedBytes / MAX_RECORDING_BYTES));
+        const status = $('capture-status');
+        status.textContent = session.limitWarned ? '即将自动结束 · 请留意' :
+          (recoveryAt !== null ? '正在恢复画面…' :
+            `${inspection.stage === 'after' ? '交车后' : '接车前'} · ${used ? used.toFixed(1) + ' / 64 MiB' : '录像中'}`);
+        $('mode-bar').style.setProperty('--progress', `${progress * 100}%`);
+        $('mode-bar').classList.toggle('near-limit', session.limitWarned);
+      };
+      reportProgress();
       timerDisplay.textContent = '00:00';
       timerEl.classList.add('show');
       timerInterval = setInterval(() => {
+        if (session !== recordingSession || !isRecording) return;
+        checkFrames();
+        if (!isRecording || session !== recordingSession) return;
         seconds = Math.floor((performance.now() - startedAt) / 1000);
         timerDisplay.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
         if (MAX_RECORDING_MS - (performance.now() - startedAt) <= 30000) warnRecordingLimit(session);
+        reportProgress();
       }, 1000);
       // timeslice 不能保证按时返回数据，另用时长上限约束内存。
       session.durationTimeout = setTimeout(() => {
@@ -1528,9 +1860,19 @@
       }, MAX_RECORDING_MS);
       armRecordingDataDeadline(session);
       shutterBtn.classList.add('recording');
-      showToast(audioWasActive ? '开始录像，最长5分钟；文件较大时会提前结束' : '无声录像已开始，最长5分钟；文件较大时会提前结束');
+      syncAccessibility();
+      if (!audioWasActive) showToast('无声录像已开始');
       renderWatermarkPreview();
-      drawFrame(performance.now());
+      if (session === recordingSession && isRecording) {
+        // Some canvas sources only emit changes made after captureStream starts.
+        // Seed the encoder even if the camera does not send another callback soon.
+        if (!previewInk || !inkContext || inkContext.isContextLost?.()) throw new Error('水印不可用');
+        drawVideoFrame(recordingCtx, size.width, size.height);
+        recordingCtx.drawImage(watermark, ...previewInk, ...previewInk);
+        lastDrawAt = lastCheckAt = performance.now();
+        watermarkSecond = Math.floor(Date.now() / 1000);
+        scheduleFrame();
+      }
     } catch (error) {
       cleanupRecording();
       showToast('录像启动失败，请重试');
@@ -1539,25 +1881,32 @@
 
   function stopRecording(reason = 'manual') {
     recordingAttempt++;
-    recordingStarting = false;
+    if (recordingStarting) {
+      cancelCameraWait?.();
+      microphoneStream?.getTracks().forEach(track => track.stop());
+      microphoneStream = null;
+      recordingStarting = false;
+      syncAccessibility();
+    }
     const session = recordingSession;
     if (!session || session.finished) return;
     if (recordingFinishing) return;
     session.stopReason ||= reason;
-    if (['camera-interrupted', 'encoder-error', 'render-error'].includes(reason)) session.failed = true;
+    if (['camera-interrupted', 'encoder-error', 'render-error', 'frame-stalled'].includes(reason)) session.failed = true;
     endCaptureContext(session.captureContext);
     isRecording = false;
     recordingFinishing = true;
     cancelRecordingFrames();
     timerEl.classList.remove('show');
     shutterBtn.classList.remove('recording');
-    session.releaseAudioListeners?.();
+    syncAccessibility();
+    session.releaseTrackListeners?.();
     if (session.wakeLock) {
       try { Promise.resolve(session.wakeLock.release()).catch(() => {}); } catch (_) { /* Already released. */ }
       session.wakeLock = null;
     }
-    // 停止音频采集；最终数据仍由 ondataavailable/onstop 接收。
-    microphoneStream?.getTracks().forEach(track => track.stop());
+    // Request final encoder data before ending the input tracks.
+    const mic = microphoneStream;
     clearTimeout(session.durationTimeout);
     clearTimeout(session.dataTimeout);
     // iOS 编码器中断后可能没有最终事件；保留已返回片段并解除忙碌状态。
@@ -1566,19 +1915,58 @@
       try { session.recorder.stop(); }
       catch (error) { finishRecording(session, true); }
     }
+    mic?.getTracks().forEach(track => track.stop());
   }
 
   // ==================== 本机相册与预览 ====================
+  const saveFailures = new WeakMap();
+  let lowStorage = false;
+  let estimateGeneration = 0;
+
+  function protectPendingMedia(event) {
+    // Best effort only: mobile browsers may suspend/kill without firing this.
+    if (!pendingMedia.size) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
   function updateGalleryStatus() {
-    $('gallery-status').textContent = pendingMedia.size
-      ? '有作品尚未存入本机，请打开预览重试保存或下载原文件，勿刷新页面。'
-      : '作品保存在本机，请将重要作品另存到系统相册。';
+    const status = $('gallery-status');
+    const button = $('btn-gallery');
+    const count = pendingMedia.size;
+    if (count) {
+      button.dataset.pending = String(count);
+      button.setAttribute('aria-label', `相册，${count} 件待保存`);
+      window.addEventListener('beforeunload', protectPendingMedia);
+    } else {
+      delete button.dataset.pending;
+      button.setAttribute('aria-label', '相册');
+      window.removeEventListener('beforeunload', protectPendingMedia);
+    }
+    status.toggleAttribute('data-warning', Boolean(count || lowStorage || galleryRetry !== null));
+    status.textContent = count
+      ? `${count} 件尚未存入本机，刷新或关闭会丢失。点开待保存作品重试或下载。`
+      : galleryRetry !== null ? '暂时无法读取本机相册，请重试加载。'
+      : lowStorage ? '本站可用空间估计不足 64 MiB。拍摄前请先备份重要作品，腾出空间。'
+      : '仅保存在此浏览器。清理网站数据会丢失作品，请另存重要原件。';
+  }
+
+  async function checkGalleryStorage() {
+    const generation = ++estimateGeneration;
+    try {
+      const estimate = await navigator.storage?.estimate?.();
+      if (generation !== estimateGeneration) return;
+      // Origin-level estimates are advisory, never a reason to block a capture.
+      lowStorage = Number.isFinite(estimate?.quota) && estimate.quota > 0 &&
+        Number.isFinite(estimate.usage) && estimate.quota - estimate.usage < MAX_RECORDING_BYTES;
+      updateGalleryStatus();
+    } catch (_) { /* Optional capability, including in private browsing. */ }
   }
 
   function canKeepCapture() {
     const bytes = [...pendingMedia.values()].reduce((sum, item) => sum + item.blob.size, 0);
     if (bytes < 96 * 1024 * 1024) return true;
-    showToast('临时作品占用过多，请先保存并删除临时作品后继续拍摄');
+    showToast('待保存作品占用过多，请先在相册重试保存或另存备份');
     return false;
   }
 
@@ -1587,7 +1975,10 @@
     const generation = ++galleryLoadGeneration;
     galleryLoading = true;
     galleryRetry = null;
-    if ($('gallery-panel').classList.contains('show')) updateGalleryGrid();
+    if ($('gallery-panel').classList.contains('show')) {
+      if (reset) checkGalleryStorage();
+      updateGalleryGrid();
+    }
     try {
       const page = await MediaStore.listPage({ before: reset ? null : galleryCursor, limit: 30 });
       if (generation !== galleryLoadGeneration) return;
@@ -1603,7 +1994,7 @@
     } catch (error) {
       if (generation !== galleryLoadGeneration) return;
       galleryRetry = reset;
-      $('gallery-status').textContent = '暂时无法读取本机相册。新作品会临时保留，请及时另存。';
+      updateGalleryStatus();
     } finally {
       if (generation === galleryLoadGeneration) {
         galleryLoading = false;
@@ -1616,15 +2007,25 @@
 
   function savePendingMedia(record) {
     if (pendingMediaWrites.has(record.id)) return pendingMediaWrites.get(record.id);
-    const attempt = Promise.resolve().then(() => MediaStore.put(record)).then(() => {
+    // An optional cover from a failed attempt should never prevent a retry.
+    const cover = record.thumbnail;
+    const attempt = Promise.resolve().then(() => MediaStore.put(cover ? { ...record, thumbnail: null } : record)).then(() => {
       // Only the committed record may leave the in-memory fallback.
       if (pendingMedia.get(record.id) === record) pendingMedia.delete(record.id);
+      saveFailures.delete(record);
+      if (cover) Promise.resolve().then(() => MediaStore.updatePresentation(record.id, { thumbnail: cover })).catch(() => {});
       // A list started before the commit may omit this work. Keep the current
       // gallery item and ignore that older snapshot after its fallback is removed.
       galleryLoadGeneration++;
       galleryLoading = false;
       updateGalleryStatus();
-      if ($('gallery-panel').classList.contains('show')) updateGalleryGrid();
+      if ($('gallery-panel').classList.contains('show')) {
+        updateGalleryGrid();
+        checkGalleryStorage();
+      }
+    }, error => {
+      saveFailures.set(record, error?.name);
+      throw error;
     });
     pendingMediaWrites.set(record.id, attempt);
     const finish = () => {
@@ -1642,13 +2043,14 @@
     const item = { id, type, timestamp: record.timestamp, size: blob.size, thumbnail };
     pendingMedia.set(id, record);
     galleryItems.unshift(item);
-    if (coverPromise) Promise.resolve(coverPromise).then(cover => {
-      if (cover) return saveMediaPresentation(id, { thumbnail: cover });
-    }).catch(() => { /* An optional cover must not affect the original. */ });
     updateGalleryStatus();
     let stored = false;
     try {
-      await savePendingMedia(record);
+      const saving = savePendingMedia(record);
+      if (coverPromise) Promise.resolve(coverPromise).then(cover => {
+        if (cover) return saveMediaPresentation(id, { thumbnail: cover });
+      }).catch(() => { /* An optional cover must not affect the original. */ });
+      await saving;
       stored = true;
     } catch (error) {
       // 保留内存备份，不清掉用户尚未成功写入的作品。
@@ -1677,6 +2079,7 @@
   function closePreview() {
     if (sharing) { showToast('请先关闭系统分享窗口'); return; }
     previewGeneration++;
+    toast.classList.remove('show');
     $('preview-modal').classList.remove('show');
     releasePreview();
     startCamera();
@@ -1721,33 +2124,52 @@
     const modal = $('preview-modal');
     const container = $('preview-media-container');
     const actions = $('preview-actions');
+    const summary = modal.querySelector('.preview-heading small');
     releasePreview();
     modal.classList.add('show');
+    pauseLocationSampling();
+    actions.scrollTop = 0;
+    summary.textContent = '正在读取';
+    summary.removeAttribute('data-warning');
     container.textContent = '正在读取作品...';
     releaseCamera();
     try {
       const record = captured || pendingMedia.get(item.id) || await MediaStore.get(item.id);
       if (generation !== previewGeneration) return;
       if (!record?.blob) throw new Error('Media is no longer available');
-      previewURL = URL.createObjectURL(record.blob);
+      try { previewURL = URL.createObjectURL(record.blob); }
+      catch (_) { /* A failed preview must not hide the share or save actions. */ }
       container.replaceChildren();
       const media = document.createElement(item.type === 'photo' ? 'img' : 'video');
-      media.src = previewURL;
+      let previewFailed = !previewURL;
       if (item.type === 'video') {
         media.controls = true;
         media.playsInline = true;
-        media.addEventListener('loadedmetadata', () => {
-          if (validGalleryDuration(media.duration)) {
+        const saveDuration = () => {
+          if (generation !== previewGeneration || !validGalleryDuration(media.duration)) return;
+          media.removeEventListener('durationchange', saveDuration);
+          media.removeEventListener('loadedmetadata', saveDuration);
+          if (media.duration !== record.durationSeconds) {
             saveMediaPresentation(item.id, { durationSeconds: media.duration }).catch(() => {});
           }
-        }, { once: true });
-        $('preview-fullscreen').hidden = false;
+        };
+        media.addEventListener('durationchange', saveDuration);
+        media.addEventListener('loadedmetadata', saveDuration);
+        $('preview-fullscreen').hidden = !previewURL;
         media.addEventListener('webkitendfullscreen', () => {
           if (generation === previewGeneration) leaveFullscreenPreview();
         });
       }
       else media.alt = '水印照片';
-      container.appendChild(media);
+      if (previewURL) {
+        media.addEventListener('error', () => {
+          if (generation !== previewGeneration) return;
+          previewFailed = true;
+          updateSaveState();
+        }, { once: true });
+        media.src = previewURL;
+        container.appendChild(media);
+      } else container.textContent = '无法载入预览';
       const addButton = (text, style, icon, handler) => {
         const button = document.createElement('button');
         button.className = `action-btn ${style}`;
@@ -1759,16 +2181,24 @@
         actions.appendChild(button);
         return button;
       };
-      addButton('下载原文件', 'primary', 'download', () => downloadFile(record));
-      const shareRecord = () => {
+      let deleting = false;
+      const downloadButton = addButton('下载原文件', 'primary', 'download', () => downloadFile(record));
+      const shareRecord = toAlbum => {
+        if (sharing || deleting) return;
         if (pendingMediaWrites.has(item.id)) { showToast('正在存入本机，请稍后分享'); return; }
-        return shareMedia(record);
+        const sharingFile = shareMedia(record, toAlbum);
+        updateSaveState();
+        return sharingFile.finally(updateSaveState);
       };
-      const shareButton = addButton('分享', 'secondary', 'share', shareRecord);
-      const albumButton = addButton('存入相册', 'secondary', 'image', shareRecord);
+      const shareButton = addButton('分享', 'secondary', 'share', () => shareRecord(false));
+      const albumButton = addButton('存入相册', 'secondary', 'image', () => shareRecord(true));
       const deleteButton = addButton('删除此作品', 'secondary danger', 'trash', async () => {
         if (pendingMediaWrites.has(item.id)) { showToast('正在存入本机，请稍后删除'); return; }
-        if (sharing || !confirm('删除此作品？已经保存到系统相册的副本不受影响。')) return;
+        if (sharing || deleteButton.disabled || !confirm(pendingMedia.has(item.id)
+          ? '此作品尚未存入本机，删除后无法恢复。已确认另有备份，仍要删除吗？'
+          : '删除此作品？已经保存到系统相册的副本不受影响。')) return;
+        deleting = true;
+        updateSaveState();
         try {
           if (!pendingMedia.has(item.id)) await MediaStore.remove(item.id);
           galleryLoadGeneration++;
@@ -1778,16 +2208,24 @@
           thumbnailQueue.delete(item.id);
           galleryItems = galleryItems.filter(entry => entry.id !== item.id);
           updateGalleryStatus();
-          if ($('gallery-panel').classList.contains('show')) updateGalleryGrid();
+          if ($('gallery-panel').classList.contains('show')) {
+            updateGalleryGrid();
+            checkGalleryStorage();
+          }
           if (generation === previewGeneration) closePreview();
-        } catch (error) { showToast('删除失败，作品仍保留，请稍后重试'); }
+        } catch (error) {
+          deleting = false;
+          updateSaveState();
+          if (generation === previewGeneration) showToast('未确认删除成功，请重开相册检查');
+        }
       });
       let manifestBlob = null;
       const evidenceButton = addButton('导出校验记录', 'evidence-action', 'check', async () => {
         if (sharing || evidenceExportController) return;
         if (manifestBlob) {
-          downloadBlob(manifestBlob, `${mediaFile(record).name}.record.json`);
-          showToast('已发起记录下载，请与原文件一同保管');
+          if (downloadBlob(manifestBlob, `${mediaDescriptor(record).name}.record.json`)) {
+            showToast('已发起记录下载，请与原文件一同保管');
+          }
           return;
         }
         const controller = new AbortController();
@@ -1802,25 +2240,36 @@
           label.textContent = '下载校验记录';
           showToast('校验记录已准备好，请点击下载；本机记录不等于认证存证');
         } catch (error) {
-          if (generation === previewGeneration && error.name !== 'AbortError') {
+          if (generation === previewGeneration) {
             label.textContent = '重试导出校验记录';
-            showToast('校验记录生成失败，视频原文件仍保留');
+            if (error.name !== 'AbortError') showToast('校验记录生成失败，原文件仍保留');
           }
         } finally {
           if (evidenceExportController === controller) evidenceExportController = null;
-          if (evidenceButton.isConnected) evidenceButton.disabled = sharing;
+          if (evidenceButton.isConnected) evidenceButton.disabled = sharing || deleting;
         }
       });
       const tip = document.createElement('div');
       tip.className = 'preview-save-hint';
+      tip.setAttribute('role', 'status');
       let retryButton = null;
+      const size = record.blob.size < 1000000 ? `${Math.ceil(record.blob.size / 1000)} KB`
+        : `${(record.blob.size / 1000000).toFixed(1)} MB`;
       const updateSaveState = () => {
         if (generation !== previewGeneration) return;
         const pending = pendingMedia.has(item.id);
         const saving = pendingMediaWrites.has(item.id);
-        tip.textContent = pending
-          ? '尚未存入本机，刷新或关闭会丢失。可重试保存，或下载原文件到“文件”App，并另存校验记录。'
-          : '举证请保留原文件和校验记录；相册导出或聊天转发可能改变文件。本机记录未认证。';
+        summary.textContent = `${saving ? '正在保存' : pending ? '待保存' : '已存本机'} · ${size}`;
+        summary.toggleAttribute('data-warning', pending);
+        const failure = saveFailures.get(record);
+        const reason = failure === 'QuotaExceededError' ? '可用空间不足，'
+          : failure === 'TimeoutError' ? '写入超时，'
+          : ['UnknownError', 'SecurityError', 'NotSupportedError'].includes(failure) ? '存储可能受限，无痕浏览时请特别注意。' : '';
+        const warning = previewFailed ? '无法预览，请另存原文件检查是否完整。' : '';
+        tip.toggleAttribute('data-warning', pending || previewFailed);
+        tip.textContent = warning + (saving ? '正在写入，请勿刷新或关闭。'
+          : pending ? `${reason}尚未存入本机，刷新或关闭会丢失。请先下载原文件，再重试保存。`
+          : '举证请保留原文件和校验记录。相册或聊天转发可能改变文件，本机记录未认证。');
         if (retryButton) {
           if (!pending) retryButton.remove();
           else {
@@ -1828,7 +2277,9 @@
             retryButton.querySelector('span').textContent = saving ? '正在存入本机…' : '重试存入本机';
           }
         }
-        [deleteButton, shareButton, albumButton].forEach(button => { button.disabled = saving || sharing; });
+        downloadButton.disabled = sharing || deleting;
+        evidenceButton.disabled = sharing || deleting || Boolean(evidenceExportController);
+        [deleteButton, shareButton, albumButton].forEach(button => { button.disabled = saving || sharing || deleting; });
       };
       const observeSave = async attempt => {
         updateSaveState();
@@ -1855,6 +2306,7 @@
         'background': '切到后台或锁屏后，本段录像已结束。请检查片段是否完整。',
         'data-delay': '为控制本段大小，录像已提前结束。请检查播放和保存状态。',
         'camera-interrupted': '相机中断，本段录像已结束。请检查片段是否完整。',
+        'frame-stalled': '取景画面停止更新，录像已结束。请检查片段是否完整。',
         'encoder-error': '视频编码中断，本段录像已结束。请检查片段是否完整。',
         'render-error': '画面处理中断，本段录像已结束。请检查片段是否完整。',
         'unexpected-stop': '录像意外结束。请检查片段是否完整。',
@@ -1862,9 +2314,13 @@
       const recordingDetails = record.evidence?.recording;
       let stopNote = '';
       if (item.type === 'video') {
-        if (recordingDetails?.interrupted) stopNote = '录制曾中断，当前片段可能不完整，请检查画面和播放。';
-        else if (Object.prototype.hasOwnProperty.call(stopNotes, recordingDetails?.stopReason)) stopNote = stopNotes[recordingDetails.stopReason];
+        if (Object.prototype.hasOwnProperty.call(stopNotes, recordingDetails?.stopReason)) stopNote = stopNotes[recordingDetails.stopReason];
+        else if (recordingDetails?.interrupted) stopNote = '录制曾中断，当前片段可能不完整，请检查画面和播放。';
+        if (recordingDetails?.frameRecoveryAttempted && recordingDetails.stopReason !== 'frame-stalled') {
+          stopNote += '画面曾停顿，请检查视频是否连贯。';
+        }
         if (recordingDetails?.audioInterrupted) stopNote += '录音曾中断，请检查声音是否完整。';
+        else if (recordingDetails?.microphoneTrackPresent === false) stopNote += '本段未录入麦克风声音。';
       }
       if (stopNote) {
         const note = document.createElement('div');
@@ -1874,63 +2330,73 @@
       }
     } catch (error) {
       if (generation !== previewGeneration) return;
+      summary.textContent = '读取失败';
       container.textContent = '作品暂时无法读取，请关闭后重试。';
       showToast('读取失败，请稍后重试');
     }
   }
 
-  function mediaFile(item) {
-    const ext = item.type === 'photo' ? 'jpg' : (item.blob.type.includes('webm') ? 'webm' : 'mp4');
-    return new File([item.blob], `水印_${new Date(item.timestamp).toISOString().replace(/[:.]/g, '-')}.${ext}`, { type: item.blob.type });
+  function mediaDescriptor(item) {
+    // Share targets expect a container MIME without MediaRecorder codec options.
+    // The original Blob and its verification record keep the exact encoder type.
+    const type = item.blob.type.split(';')[0].trim().toLowerCase() ||
+      (item.type === 'photo' ? 'image/jpeg' : 'video/mp4');
+    const ext = item.type === 'photo' ? (type === 'image/png' ? 'png' : 'jpg') :
+      type === 'video/webm' ? 'webm' : type === 'video/quicktime' ? 'mov' : 'mp4';
+    const date = new Date(item.timestamp);
+    const stamp = Number.isFinite(date.getTime()) ? date.toISOString().replace(/[:.]/g, '-') : '原文件';
+    return { name: `水印_${stamp}.${ext}`, type };
   }
 
   function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    let url;
+    try {
+      url = URL.createObjectURL(blob);
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      // Independent URL lets a download continue after closing the preview.
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return true;
+    } catch (_) {
+      if (url) URL.revokeObjectURL(url);
+      showToast('无法发起下载，请重试或用系统分享另存原文件');
+      return false;
+    } finally { link.remove(); }
   }
 
-  async function shareMedia(item) {
+  async function shareMedia(item, toAlbum) {
     if (sharing) return;
-    const file = mediaFile(item);
-    if (!navigator.share || (navigator.canShare && !navigator.canShare({ files: [file] }))) {
-      downloadFile(item);
+    let file;
+    try {
+      const { name, type } = mediaDescriptor(item);
+      file = new File([item.blob], name, { type, lastModified: item.timestamp });
+      if (!navigator.share || (navigator.canShare && !navigator.canShare({ files: [file] }))) file = null;
+    } catch (_) { file = null; }
+    if (!file) {
+      downloadFile(item, '当前无法分享此文件，已发起下载。请到“文件”中查看。');
       return;
     }
     sharing = true;
-    $('preview-actions').querySelectorAll('button').forEach(button => { button.disabled = true; });
     try {
       // File 已经在打开预览时读入，避免异步读库丢失 Safari 用户手势。
+      if (toAlbum) showToast(item.type === 'photo' ? '请在系统菜单选择“存储图像”' : '请在系统菜单选择“存储视频”');
       await navigator.share({ files: [file], title: '简单水印相机' });
       showToast('分享窗口已关闭，请在照片或目标应用中确认保存');
     } catch (error) {
-      if (error.name !== 'AbortError') {
+      if (error?.name !== 'AbortError') {
         showToast('分享未完成，请点击「下载原文件」重试');
       }
     } finally {
       sharing = false;
-      $('preview-actions').querySelectorAll('button').forEach(button => { button.disabled = false; });
     }
   }
 
-  function downloadFile(item) {
+  function downloadFile(item, message = '已发起下载，请在浏览器下载列表或文件 App 中确认') {
     if (sharing) return;
-    const file = mediaFile(item);
-    const url = URL.createObjectURL(file);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = file.name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    // 独立 URL 避免关闭预览时中断浏览器下载，稍后释放。
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    showToast('已发起下载，请在浏览器下载列表或文件 App 中确认');
+    if (downloadBlob(item.blob, mediaDescriptor(item).name)) showToast(message);
   }
 
   function validGalleryDuration(value) {
@@ -2061,9 +2527,13 @@
       node.innerHTML = uiIcon(item.type === 'photo' ? 'image' : 'video');
       return node;
     };
-    if (item.thumbnail) {
+    let url;
+    if (item.thumbnail instanceof Blob) {
+      try { url = URL.createObjectURL(item.thumbnail); }
+      catch (_) { /* A damaged or missing thumbnail must not block the album. */ }
+    }
+    if (url) {
       const thumbnail = document.createElement('img');
-      const url = URL.createObjectURL(item.thumbnail);
       galleryURLs.set(item.id, url);
       thumbnail.src = url;
       thumbnail.alt = item.type === 'photo' ? '照片缩略图' : '视频封面';
@@ -2105,8 +2575,8 @@
     const grid = $('gallery-grid');
     if (galleryItems.length === 0) {
       grid.innerHTML = galleryLoading
-        ? `<div class="gallery-empty"><div class="big-icon">${uiIcon('image')}</div><p class="gallery-empty-title">正在读取作品</p><p class="gallery-empty-hint">精彩片刻，即将呈现</p></div>`
-        : `<div class="gallery-empty"><div class="big-icon">${uiIcon('image')}</div><p class="gallery-empty-title">第一张，从现在开始</p><p class="gallery-empty-hint">拍下的照片和视频，会保存在这里</p></div>`;
+        ? `<div class="gallery-empty"><div class="big-icon">${uiIcon('image')}</div><p class="gallery-empty-title">正在读取本机作品</p></div>`
+        : `<div class="gallery-empty"><div class="big-icon">${uiIcon('image')}</div><p class="gallery-empty-title">${galleryRetry === null ? '暂无拍摄记录' : '读取暂时失败'}</p><p class="gallery-empty-hint">${galleryRetry === null ? '接车前和交车后拍摄的照片、视频会显示在这里' : '请点下方按钮重试'}</p></div>`;
     }
     galleryItems.forEach(item => {
       const button = document.createElement('button');
@@ -2129,6 +2599,18 @@
 
   // ==================== Shutter Action ====================
   function onShutterPress() {
+    if (idlePaused) { startCamera(); return; }
+    if (recordingStarting) {
+      stopRecording('cancelled');
+      showToast('已取消准备录像');
+      return;
+    }
+    if (recordingFinishing || isCapturing) { showToast('正在保存，请稍候'); return; }
+    if (!isRecording && stream && !cameraStarting && !cameraReady()) {
+      showToast('正在恢复取景，请在画面恢复后重新拍摄');
+      startCamera();
+      return;
+    }
     if (currentMode === 'photo') {
       capturePhoto();
     } else {
@@ -2160,7 +2642,7 @@
     $(id).classList.add('show');
     $(id).querySelector('[data-close-panel]').focus({ preventScroll: true });
     if (id === 'gallery-panel') {
-      updateGalleryGrid();
+      pauseLocationSampling();
       releaseCamera();
       loadGallery();
     }
@@ -2182,19 +2664,43 @@
 
   // ==================== 初始化设置面板交互 ====================
   function syncAccessibility() {
-    const locked = isRecording || recordingFinishing;
-    $('watermark-panel').querySelectorAll('input, button:not([data-close-panel]):not(#btn-refresh-location):not(#location-summary):not(#btn-camera-fit)').forEach(control => { control.disabled = locked; });
+    const locked = isRecording || recordingStarting || recordingFinishing || isCapturing;
+    const pending = recordingFinishing || isCapturing;
+    $('mode-bar').classList.toggle('busy', locked);
+    $('bottom-bar').classList.toggle('busy', locked);
+    shutterBtn.setAttribute('aria-busy', String(pending));
+    if (!isRecording) {
+      $('mode-bar').classList.remove('near-limit');
+      $('mode-bar').style.removeProperty('--progress');
+      $('capture-status').textContent = recordingStarting ? '准备录像中 · 点快门取消' :
+        pending ? '正在保存，请勿关闭' : '';
+    }
+    $('watermark-panel').querySelectorAll('input, button:not([data-close-panel]):not([data-jump]):not(#btn-refresh-location):not(#location-summary):not(#btn-camera-fit)').forEach(control => { control.disabled = locked; });
     document.querySelectorAll('.toggle').forEach(button => {
       button.setAttribute('aria-pressed', String(button.classList.contains('on')));
     });
     document.querySelectorAll('.mode-btn, .color-dot, #position-options .option-btn, #size-options .option-btn').forEach(button => {
       button.setAttribute('aria-pressed', String(button.classList.contains('active')));
     });
-    shutterBtn.setAttribute('aria-label', currentMode === 'photo' ? '拍照' :
+    shutterBtn.setAttribute('aria-label', pending ? '正在保存' : recordingStarting ? '取消准备录像' :
+      currentMode === 'photo' ? '拍照' :
       shutterBtn.classList.contains('recording') ? '停止录像' : '开始录像');
   }
 
   function initSettings() {
+    $('toggle-audio').classList.toggle('on', wmState.recordAudio);
+    $('toggle-audio').addEventListener('click', () => {
+      wmState.recordAudio = !wmState.recordAudio;
+      $('toggle-audio').classList.toggle('on', wmState.recordAudio);
+      updateWatermarkOverlay();
+    });
+    document.querySelectorAll('[data-jump]').forEach(button => {
+      button.addEventListener('click', () => {
+        const target = $(button.dataset.jump);
+        target.scrollIntoView({ block: 'start' });
+        target.focus({ preventScroll: true });
+      });
+    });
     document.querySelectorAll('[data-stage]').forEach(button => button.addEventListener('click', () => {
       inspection.stage = button.dataset.stage;
       document.querySelectorAll('[data-stage]').forEach(option => {
@@ -2275,8 +2781,9 @@
     $('toggle-location').addEventListener('click', () => {
       wmState.showLocation = !wmState.showLocation;
       $('toggle-location').classList.toggle('on', wmState.showLocation);
+      if (wmState.showLocation) startLocation();
+      else stopLocation();
       updateWatermarkOverlay();
-      if (wmState.showLocation && !currentLocation) startLocation();
     });
     $('toggle-custom').addEventListener('click', () => {
       wmState.showCustom = !wmState.showCustom;
@@ -2297,8 +2804,12 @@
       if (wmState.useManualAddr && $('manual-addr-input').value.trim()) {
         wmState.manualAddr = $('manual-addr-input').value.trim();
       }
+      if (wmState.useManualAddr && wmState.usePoi) {
+        selectPoi('');
+        renderPoiList();
+      }
       updateWatermarkOverlay();
-      if (!wmState.useManualAddr && !currentLocation) startLocation();
+      if (!wmState.useManualAddr && !currentLocation) startLocation({ automatic: true });
     });
 
     // 手动地址输入
@@ -2314,11 +2825,9 @@
 
     // POI 附近地点开关
     $('toggle-poi').addEventListener('click', () => {
-      wmState.usePoi = !wmState.usePoi;
-      $('toggle-poi').classList.toggle('on', wmState.usePoi);
-      selectedPoi = wmState.usePoi ? (nearByPois[0]?.name || '') : '';
+      if (locationService.getSnapshot().stale) { refreshLocation(); return; }
+      selectPoi(wmState.usePoi ? '' : nearByPois[0]?.name || '');
       renderPoiList();
-      updateLocationHint();
       updateWatermarkOverlay();
     });
 
@@ -2375,7 +2884,7 @@
     modeBtns.forEach(btn => {
       btn.addEventListener('click', () => {
         if (isRecording || recordingStarting || recordingFinishing || isCapturing) {
-          showToast('⏹️ 请先停止录像');
+          showToast('请等待本次拍摄完成');
           return;
         }
         modeBtns.forEach(b => b.classList.remove('active'));
@@ -2391,9 +2900,19 @@
 
   // ==================== 定时更新时间 ====================
   setInterval(() => {
-    if (document.hidden) return;
+    if (!cameraWanted()) return;
+    if (stream && !cameraStarting && !recordingStarting && !isRecording && !recordingFinishing && !isCapturing &&
+        performance.now() - lastActivity >= IDLE_PREVIEW_MS) {
+      idlePaused = true;
+      releaseCamera();
+      locationNeedsResume = true;
+      stopLocation();
+      setCameraMessage('已闲置 3 分钟，暂停取景以省电', true);
+      return;
+    }
+    if (idlePaused) return;
     checkCaptureClock();
-    if (isRecording && !locationPending && performance.now() - lastLocationAttemptAt >= 45000) startLocation(true);
+    maintainLocation();
     updateWatermarkOverlay();
   }, 1000);
 
@@ -2439,7 +2958,6 @@
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement && $('preview-modal').classList.contains('watch-fullscreen')) leaveFullscreenPreview();
     });
-    loadGallery();
     $('camera-retry').addEventListener('click', () => startCamera());
     $('gallery-panel').addEventListener('scroll', scanVisibleGalleryThumbnails, { passive: true });
     $('gallery-panel').addEventListener('transitionend', scanVisibleGalleryThumbnails);
@@ -2454,26 +2972,33 @@
     releaseCamera();
     $('preview-media-container').querySelector('video')?.pause();
     locationNeedsResume = true;
-    locationGeneration++;
-    locationPending = false;
-    locationController?.abort();
-    locationService.stop();
+    stopLocation();
     evidenceExportController?.abort();
   }
   function resumeCamera() {
     startCamera();
     observeGalleryThumbnails();
-    if (locationNeedsResume || locationService.getSnapshot().stale) startLocation();
+    if (locationNeedsResume || locationService.getSnapshot().stale) startLocation({ automatic: true });
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) suspendCamera();
     else resumeCamera();
   });
-  window.addEventListener('pagehide', suspendCamera);
-  window.addEventListener('pageshow', resumeCamera);
+  let pageWasHidden = false;
+  window.addEventListener('pagehide', () => { pageWasHidden = true; suspendCamera(); });
+  window.addEventListener('pageshow', () => {
+    if (pageWasHidden) resumeCamera();
+    pageWasHidden = false;
+  });
   window.addEventListener('resize', renderWatermarkPreview);
   window.addEventListener('resize', scanVisibleGalleryThumbnails);
   video.addEventListener('resize', renderWatermarkPreview);
+  $('watermark-preview').addEventListener('contextlost', () => {
+    previewInk = null;
+    lastPreviewKey = '';
+    if (isRecording) stopRecording('render-error');
+  });
+  $('watermark-preview').addEventListener('contextrestored', renderWatermarkPreview);
 
   init();
   if ('serviceWorker' in navigator) {

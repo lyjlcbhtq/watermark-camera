@@ -129,6 +129,31 @@ test('upstream failures and oversized data expose no credential or provider erro
   assert.equal((await oversized.request(query)).status, 502);
 });
 
+test('address proxy matches the Pages search radius and only retains display fields', async t => {
+  let calls = 0;
+  const { request } = await setup(t, { apiKey: 'server-only-test-key', maxCacheEntries: 0,
+    fetchImpl: async url => {
+      calls++;
+      assert.equal(url.searchParams.get('radius'), '500');
+      return new Response(JSON.stringify({ status: '1', regeocode: {
+        formatted_address: '测试路', debug: url.href,
+        addressComponent: { city: [], district: '新区', streetNumber: { street: '测试路', number: '8号', location: '123,30' } },
+        pois: [null, { name: '停车场', distance: '30', tel: 'phone', location: '123,30' }, { name: '路口', distance: [] }],
+        aois: [{ name: '小区', distance: 0, id: 'provider-id' }],
+      } }));
+    } });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await request(query);
+    assert.deepEqual(await response.json(), { status: '1', regeocode: {
+      formatted_address: '测试路',
+      addressComponent: { district: '新区', streetNumber: { street: '测试路', number: '8号' } },
+      pois: [{ name: '停车场', distance: '30' }, { name: '路口' }],
+      aois: [{ name: '小区', distance: 0 }],
+    } });
+  }
+  assert.equal(calls, 2, 'disabled cache must not retain the first location');
+});
+
 test('upstream requests time out and free a concurrency slot even when fetch ignores abort', async t => {
   let calls = 0;
   const { request } = await setup(t, { apiKey: 'test', timeoutMs: 25, maxConcurrent: 1,
@@ -228,4 +253,25 @@ test('production headers permit the local verification module worker and its ven
   const digest = await page.evaluate(() => Evidence.hashBlob(new Blob(['production-csp-check'])));
   assert.equal(digest, createHash('sha256').update('production-csp-check').digest('hex'));
   assert.deepEqual(errors, []);
+});
+
+test('a subpath install can reload the verification page and compute SHA-256 fully offline', { timeout: 20000 }, async t => {
+  const basePath = '/watermark-camera/';
+  const { origin } = await setup(t, { basePath });
+  const { chromium, webkit } = require('playwright');
+  const browser = await (process.env.TEST_WEBKIT ? webkit : chromium).launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(origin + basePath + 'verify.html');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    }
+  });
+  await page.context().setOffline(true);
+  const response = await page.reload();
+  assert.ok(response.fromServiceWorker());
+  const digest = await page.evaluate(() => Evidence.hashBlob(new Blob(['offline camera'])));
+  assert.equal(digest, createHash('sha256').update('offline camera').digest('hex'));
 });

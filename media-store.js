@@ -77,10 +77,37 @@
     return pending;
   }
 
-  async function transact(stores, mode, operation) {
+  function retire(db) {
+    if (database === db) database = null;
+    try { db.close(); } catch (_) { /* The browser may have closed it already. */ }
+  }
+
+  function begin(db, stores, mode) {
+    if (mode === 'readwrite' && stores.includes('media')) {
+      // Ask for durable commits for originals. Avoid a forced disk flush for
+      // regenerable covers, and keep older WebKit's two-argument API working.
+      try { return db.transaction(stores, mode, { durability: 'strict' }); }
+      catch (error) {
+        if (error.name !== 'TypeError' && error.name !== 'NotSupportedError') throw error;
+      }
+    }
+    return db.transaction(stores, mode);
+  }
+
+  async function transact(stores, mode, operation, timeoutMs = deadlineMs) {
     const db = await openDatabase();
+    let transaction;
+    try { transaction = begin(db, stores, mode); }
+    catch (error) {
+      // A connection can be invalidated during suspension, before onclose is
+      // delivered. Only retry transaction creation, never replay a queued write.
+      if (error.name !== 'InvalidStateError') throw error;
+      retire(db);
+      const reopened = await openDatabase();
+      try { transaction = begin(reopened, stores, mode); }
+      catch (retryError) { retire(reopened); throw retryError; }
+    }
     return new Promise((resolve, reject) => {
-      let transaction;
       let result;
       let transactionError;
       let settled = false;
@@ -91,17 +118,27 @@
         if (error) reject(error);
         else resolve(value);
       };
-      const timer = setTimeout(() => {
+      let timer = setTimeout(() => {
         const error = storageError('作品存储操作超时', 'TimeoutError');
-        try { transaction?.abort(); } catch (_) { /* Already finished. */ }
+        retire(transaction.db);
+        try { transaction.abort(); }
+        catch (_) {
+          // After resume the deadline can run ahead of an already committed
+          // transaction's complete event. Give that event one bounded grace period.
+          timer = setTimeout(() => finish(error), 1000);
+          return;
+        }
         finish(error);
-      }, deadlineMs);
+      }, timeoutMs);
       try {
-        transaction = db.transaction(stores, mode);
         transaction.onerror = event => { transactionError = event.target.error || transaction.error; };
         transaction.onabort = () => finish(transaction.error || transactionError || storageError('作品存储操作已取消', 'AbortError'));
         // A successful individual request is not proof that the transaction committed.
-        transaction.oncomplete = () => finish(null, result?.());
+        transaction.oncomplete = () => {
+          if (settled) return;
+          try { finish(null, result?.()); }
+          catch (error) { finish(error); }
+        };
         result = operation(transaction);
       } catch (error) {
         try { transaction?.abort(); } catch (_) { /* Already finished. */ }
@@ -113,7 +150,7 @@
   async function put(record) {
     if (!record || typeof record.id !== 'string' || !record.id ||
         !['photo', 'video'].includes(record.type) || !Number.isFinite(record.timestamp) ||
-        !(record.blob instanceof Blob) || (record.thumbnail != null && !(record.thumbnail instanceof Blob)) ||
+        !(record.blob instanceof Blob) || !record.blob.size || (record.thumbnail != null && !(record.thumbnail instanceof Blob)) ||
         (record.durationSeconds !== undefined && !validDuration(record.durationSeconds))) {
       throw new TypeError('无效的作品记录');
     }
@@ -125,14 +162,18 @@
     };
     if (record.thumbnail != null) metadata.thumbnail = record.thumbnail;
     if (record.durationSeconds !== undefined) metadata.durationSeconds = record.durationSeconds;
+    // Snapshot the same identity/blob for both stores before opening the DB.
+    // Capture details stay with the original and off paginated album reads.
+    const media = { id: record.id, blob: record.blob };
+    if (record.evidence !== undefined) media.evidence = record.evidence;
+    // A 64 MiB clip on a busy device gets up to 21 s, small captures still
+    // fail fast. A hung write must always return control to the pending album.
+    const writeMs = Math.min(30000, deadlineMs + Math.floor(record.blob.size / (4 * 1024 * 1024)) * 1000);
     return transact(['media', 'metadata'], 'readwrite', transaction => {
-      // Capture details belong with the original app-generated file, not album pages.
-      const media = { id: record.id, blob: record.blob };
-      if (record.evidence !== undefined) media.evidence = record.evidence;
       transaction.objectStore('media').put(media);
       transaction.objectStore('metadata').put(metadata);
       return () => metadata;
-    });
+    }, writeMs);
   }
 
   async function updatePresentation(id, presentation) {

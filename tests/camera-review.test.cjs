@@ -93,7 +93,7 @@ test('unsupported codec construction and start fall back to browser defaults wit
   await page.click('#shutter-btn');
   await page.waitForSelector('#shutter-btn.recording');
   assert.deepEqual(await page.evaluate(() => window.codecAttempts), [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'default',
+    'video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4', 'default',
   ]);
   assert.equal(await page.evaluate(() => window.codecRecorders[1].stream.getTracks().every(track => track.readyState === 'live')), true);
   await page.evaluate(() => {
@@ -550,4 +550,246 @@ test('an initial recording frame failure clears the timer and microphone without
   assert.equal(await page.evaluate(() => window.activeRecordingTimers.size), 0);
   assert.equal(await page.locator('#recording-timer').evaluate(el => el.classList.contains('show')), false);
   assert.deepEqual(errors, []);
+});
+
+test('granting microphone access during a short camera mute starts once the same camera recovers', async t => {
+  const page = await recordingPage(t, () => {
+    const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const media = await getMedia(constraints);
+      if (constraints.audio) {
+        window.grantedMic = media.getAudioTracks()[0];
+        const camera = document.querySelector('#camera-preview').srcObject.getVideoTracks()[0];
+        Object.defineProperty(camera, 'muted', { configurable: true, value: true });
+        camera.dispatchEvent(new Event('mute'));
+        window.resumeMutedCamera = () => {
+          delete camera.muted;
+          camera.dispatchEvent(new Event('unmute'));
+        };
+      }
+      return media;
+    };
+  });
+  await page.click('#shutter-btn');
+  await page.waitForFunction(() => window.resumeMutedCamera !== undefined);
+  const state = await page.evaluate(() => {
+    const before = [window.grantedMic.readyState, !!document.querySelector('#shutter-btn.recording')];
+    window.resumeMutedCamera();
+    return before;
+  });
+  assert.deepEqual(state, ['live', false], 'keep the granted microphone without recording muted frames');
+  await page.waitForSelector('#shutter-btn.recording');
+  await encodedClip(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show video');
+  assert.equal(await page.evaluate(() => window.grantedMic.readyState), 'ended');
+  assert.equal(await page.evaluate(async () => {
+    const [item] = await MediaStore.list();
+    return (await MediaStore.get(item.id)).evidence.recording.microphoneTrackPresent;
+  }), true);
+});
+
+test('a failed thumbnail canvas still leaves a decodable full-size photo in the album', async t => {
+  const page = await recordingPage(t);
+  await page.click('[data-mode="photo"]');
+  const sourceSize = await page.locator('#camera-preview').evaluate(video => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(...args) {
+      if (Math.max(this.width, this.height) === 240) {
+        window.thumbnailFailed = true;
+        return null;
+      }
+      return getContext.apply(this, args);
+    };
+    return [video.videoWidth, video.videoHeight];
+  });
+  await page.click('#shutter-btn');
+  await page.waitForFunction(() => window.thumbnailFailed);
+  await page.waitForSelector('#preview-modal.show img', { timeout: 5000 });
+  const photo = await page.evaluate(async () => {
+    const items = await MediaStore.list();
+    const { blob, type } = await MediaStore.get(items[0].id);
+    const image = await createImageBitmap(blob);
+    const dimensions = [image.width, image.height];
+    image.close();
+    return { count: items.length, type, dimensions };
+  });
+  assert.deepEqual(photo, { count: 1, type: 'photo', dimensions: sourceSize });
+});
+
+test('frame pacing keeps 24 draws per second across 24/25/30/60 Hz, clock resets and jumps', async t => {
+  const page = await recordingPage(t);
+  await page.evaluate(() => {
+    const video = document.querySelector('#camera-preview');
+    video.requestVideoFrameCallback = callback => { window.nextFrame = callback; return 1; };
+    video.cancelVideoFrameCallback = () => { window.nextFrame = null; };
+    window.videoDraws = 0;
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function(source, ...args) {
+      if (source === video) window.videoDraws++;
+      return draw.call(this, source, ...args);
+    };
+  });
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#shutter-btn.recording');
+  const draws = await page.evaluate(() => {
+    let now = performance.now(), presentedFrames = 0;
+    return [24, 25, 30, 60, 60].map((hz, index) => {
+      const before = window.videoDraws;
+      // Reset the media clock between segments, then jump 30s for the final one.
+      for (let n = 0; n < hz; n++) {
+        const mediaTime = (index === 4 ? 30 : 0) + n / hz;
+        now += 1000 / hz;
+        window.nextFrame(now, { mediaTime, presentedFrames: ++presentedFrames });
+      }
+      return window.videoDraws - before;
+    });
+  });
+  assert.deepEqual(draws, [24, 24, 24, 24, 24]);
+  await page.click('#shutter-btn');
+});
+
+test('an overconstrained camera gets one relaxed request without changing lens or retrying a denial', async t => {
+  const page = await recordingPage(t, () => {
+    window.requests = [];
+    const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      window.requests.push(structuredClone(constraints));
+      if (window.requests.length === 1) {
+        const error = new DOMException('24 fps cap unavailable', 'OverconstrainedError');
+        Object.defineProperty(error, 'constraint', { value: 'frameRate' });
+        throw error;
+      }
+      if (window.denyCamera) throw new DOMException('Not allowed', 'NotAllowedError');
+      return getMedia(constraints);
+    };
+  });
+  const requests = await page.evaluate(() => window.requests);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].video.frameRate.max, 24);
+  assert.equal(requests[1].video.frameRate?.max, undefined);
+  assert.deepEqual(requests[1].video.facingMode, requests[0].video.facingMode);
+  assert.equal(requests[1].audio, false);
+  await page.evaluate(() => { window.denyCamera = true; });
+  await page.click('#btn-switch-camera');
+  await page.waitForSelector('#camera-retry:visible');
+  assert.equal(await page.evaluate(() => window.requests.length), 3);
+});
+
+async function latestVideo(page) {
+  await page.waitForSelector('#preview-modal.show video', { timeout: 12000 });
+  return page.evaluate(async () => {
+    const items = await MediaStore.list();
+    const record = await MediaStore.get(items[0].id);
+    return { count: items.length, size: record.blob.size, ...record.evidence.recording };
+  });
+}
+
+test('a paused source recovers once, then persistent video loss stops an otherwise live audio recording', async t => {
+  const page = await recordingPage(t);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#shutter-btn.recording');
+  await encodedClip(page);
+  const camera = page.locator('#camera-preview');
+  await camera.evaluate(video => video.pause());
+  await page.waitForFunction(() => !document.querySelector('#camera-preview').paused, null, { timeout: 5500 });
+  await page.waitForFunction(() => !document.querySelector('#capture-status').textContent.includes('恢复'));
+  assert.equal(await page.locator('#shutter-btn.recording').count(), 1);
+  await camera.evaluate(video => {
+    video.play = async () => { throw new Error('permanent interruption'); };
+    video.pause();
+  });
+  const record = await latestVideo(page);
+  assert.equal(record.count, 1);
+  assert.ok(record.size > 0);
+  assert.equal(record.stopReason, 'frame-stalled');
+  assert.equal(record.interrupted, true);
+  assert.equal(record.microphoneTrackPresent, true);
+  assert.equal(record.frameRecoveryAttempted, true);
+  assert.match(await page.locator('.preview-recording-hint').textContent(), /停止更新/);
+});
+
+test('silent termination of the composite video track preserves received chunks and reports interruption', async t => {
+  const page = await recordingPage(t, () => {
+    const capture = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function(...args) {
+      const stream = capture.apply(this, args);
+      window.outputTrack = stream.getVideoTracks()[0];
+      return stream;
+    };
+  });
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#shutter-btn.recording');
+  await encodedClip(page);
+  await page.evaluate(() => window.outputTrack.stop());
+  const record = await latestVideo(page);
+  assert.equal(record.count, 1);
+  assert.ok(record.size > 0);
+  assert.equal(record.stopReason, 'render-error');
+  assert.equal(record.interrupted, true);
+  assert.match(await page.locator('.preview-recording-hint').textContent(), /画面处理中断/);
+});
+
+test('cancelling mic preparation releases late audio and a persistent silent mode skips permission entirely', async t => {
+  const page = await recordingPage(t, () => {
+    window.micRequests = 0;
+    const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      if (!constraints.audio) return getMedia(constraints);
+      window.micRequests++;
+      const mic = await getMedia(constraints);
+      window.lateTrack = mic.getAudioTracks()[0];
+      return new Promise(resolve => { window.grantLater = () => resolve(mic); });
+    };
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.click('#shutter-btn');
+  await page.waitForFunction(() => window.grantLater !== undefined);
+  assert.equal(await page.locator('#shutter-btn').getAttribute('aria-label'), '取消准备录像');
+  await page.click('#shutter-btn');
+  await page.evaluate(() => window.grantLater());
+  await page.waitForFunction(() => window.lateTrack.readyState === 'ended');
+  assert.equal(await page.evaluate(() => !!window.nativeRecordingState), false);
+  await page.click('#btn-settings');
+  for (const id of ['stamp-group', 'job-group', 'location-group', 'capture-group']) {
+    await page.click('[data-jump="' + id + '"]');
+    assert.equal(await page.evaluate(() => document.activeElement.id), id);
+    assert.ok(await page.locator('#' + id).evaluate(el =>
+      el.getBoundingClientRect().top >= document.querySelector('[data-jump]').getBoundingClientRect().bottom - 1));
+  }
+  await page.click('#toggle-audio');
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#loading-overlay').classList.contains('hidden'));
+  assert.equal(await page.locator('#toggle-audio').getAttribute('aria-pressed'), 'false');
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#shutter-btn.recording', { timeout: 4000 });
+  assert.equal(await page.evaluate(() => window.micRequests), 0);
+  assert.equal(await page.locator('#recording-audio-status').textContent(), '无声');
+  await encodedClip(page);
+  await page.click('#shutter-btn');
+  const record = await latestVideo(page);
+  assert.equal(record.microphoneTrackPresent, false);
+  assert.equal(record.stopReason, 'manual');
+  assert.ok(record.size > 0);
+});
+
+test('composite capture uses canvas changes and retains compatibility with an explicit-rate-only implementation', async t => {
+  const page = await recordingPage(t, () => {
+    window.captureArguments = [];
+    const capture = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function(...args) {
+      window.captureArguments.push(args);
+      if (!args.length) throw new TypeError('frame rate required');
+      return capture.apply(this, args);
+    };
+  });
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#shutter-btn.recording');
+  assert.deepEqual(await page.evaluate(() => window.captureArguments), [[], [24]]);
+  await encodedClip(page);
+  await page.click('#shutter-btn');
+  const record = await latestVideo(page);
+  assert.equal(record.stopReason, 'manual');
+  assert.equal(record.interrupted, false);
+  assert.ok(record.size > 0);
 });

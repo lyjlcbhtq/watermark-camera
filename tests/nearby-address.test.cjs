@@ -46,7 +46,13 @@ async function setup(t, reply = () => addressResponse('浙江省杭州市西湖�
   await context.addInitScript(() => {
     window.testPosition = { latitude: 30.25, longitude: 120.15, accuracy: 12 };
     Object.defineProperty(navigator.geolocation, 'watchPosition', { configurable: true, value: undefined });
-    navigator.geolocation.getCurrentPosition = success => success({ timestamp: Date.now(), coords: { ...window.testPosition } });
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + (window.clockOffset || 0);
+    window.locationCalls = 0;
+    navigator.geolocation.getCurrentPosition = success => {
+      window.locationCalls++;
+      success({ timestamp: Date.now(), coords: { ...window.testPosition } });
+    };
   });
   const page = await context.newPage();
   const errors = [];
@@ -163,7 +169,10 @@ test('map errors and the address timeout clear the old address while camera capt
     window.fetch = (url, options) => {
       if (new URL(url).origin !== 'https://restapi.amap.com') return nativeFetch(url, options);
       window.waitingAddress = true;
-      return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true }));
+      return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => {
+        window.addressAborted = true;
+        reject(new DOMException('Stopped', 'AbortError'));
+      }, { once: true }));
     };
   });
   await refresh(page);
@@ -173,7 +182,9 @@ test('map errors and the address timeout clear the old address while camera capt
   await page.click('[data-mode="photo"]');
   await page.click('#shutter-btn');
   await page.waitForSelector('#preview-modal.show img');
+  assert.equal(await page.evaluate(() => window.addressAborted), true, 'preview stops the map lookup immediately');
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('中文地址暂不可用'), null, { timeout: 8000 });
+  assert.match(await watermark(page), /估计误差±12米/);
   assert.doesNotMatch(await watermark(page), /原来的中文地址|原地点|WGS84/);
 });
 
@@ -199,4 +210,171 @@ test('a late address response cannot replace a newer position even if the provid
   assert.match(await watermark(page), /新的中文地址/);
   assert.doesNotMatch(await watermark(page), /初始地址|迟到的旧地址|WGS84/);
   await cameraReady(page);
+});
+
+async function photoMetadata(page) {
+  await page.click('[data-mode="photo"]');
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  return page.evaluate(async () => {
+    const [item] = await MediaStore.list();
+    return (await MediaStore.get(item.id)).evidence;
+  });
+}
+
+test('turning off location stops map and GPS access across reloads and omits hidden settings from new evidence', async t => {
+  const { page, requests } = await setup(t, () => addressResponse('初始地址', [{ name: '初始商店', distance: '30' }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('初始地址'));
+  await page.click('#btn-settings');
+  await page.click('#toggle-manual-addr');
+  await page.fill('#manual-addr-input', '不应导出的地址');
+  await page.click('#toggle-custom');
+  await page.fill('#custom-text-input', '不应导出的文字');
+  await page.click('#toggle-custom');
+  await page.click('#toggle-location');
+  assert.equal(await page.locator('#poi-list button').count(), 0);
+  await page.click('#btn-refresh-location');
+  assert.equal(await page.evaluate(() => window.locationCalls), 1);
+  await page.reload();
+  await cameraReady(page);
+  assert.equal(await page.evaluate(() => window.locationCalls), 0);
+  assert.equal(requests.length, 1);
+  await page.click('#btn-settings');
+  assert.equal(await page.locator('#manual-addr-input').inputValue(), '不应导出的地址');
+  assert.equal(await page.locator('#custom-text-input').inputValue(), '不应导出的文字');
+  await page.click('[data-close-panel="watermark-panel"]');
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.lat, null);
+  assert.equal(evidence.locationAtEnd.lng, null);
+  assert.doesNotMatch(JSON.stringify(evidence), /初始地址|初始商店|不应导出/);
+});
+
+test('expired map and selected places disappear from the next photo and its evidence', async t => {
+  const { page } = await setup(t, () => addressResponse('过期地址', [{ name: '过期地点', distance: '15' }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('过期地址'));
+  await page.click('#btn-settings');
+  await page.click('#toggle-poi');
+  await page.evaluate(() => { window.clockOffset = 31000; });
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('位置已过期'));
+  assert.doesNotMatch(await watermark(page), /过期地点|过期地址/);
+  assert.equal(await page.locator('#poi-list button').count(), 0);
+  await page.click('[data-close-panel="watermark-panel"]');
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.stale, true);
+  assert.equal(evidence.locationAtStart.lat, null);
+  assert.doesNotMatch(JSON.stringify(evidence), /过期地点|过期地址/);
+});
+
+test('coarse fixes and distant places are not automatically labeled as nearby', async t => {
+  const { page } = await setup(t, count => addressResponse('测试地址' + count, [{ name: '候选商店', distance: count === 1 ? '400' : '9' }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('测试地址1'));
+  assert.doesNotMatch(await watermark(page), /候选商店/);
+  await page.evaluate(() => { window.testPosition.accuracy = 500; });
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('测试地址2'));
+  assert.match(await watermark(page), /估计误差±500米/);
+  assert.doesNotMatch(await watermark(page), /候选商店/);
+  await page.click('#btn-settings');
+  assert.equal(await page.locator('.poi-name').first().textContent(), '候选商店');
+});
+
+test('manual address and selected place are exclusive and selection survives only a matching refresh', async t => {
+  const { page } = await setup(t, count => addressResponse('新的位置' + count, [
+    { name: '便利店', distance: '7' }, ...(count < 3 ? [{ name: '停车场', distance: '90' }] : []),
+  ]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('新的位置1'));
+  await page.click('#btn-settings');
+  await page.click('#toggle-manual-addr');
+  await page.fill('#manual-addr-input', '自填位置');
+  await page.locator('.poi-item').last().click();
+  assert.equal(await page.locator('#toggle-manual-addr').getAttribute('aria-pressed'), 'false');
+  assert.match(await watermark(page), /选定地点（未核验）：停车场/);
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('选定地点（未核验）：停车场'));
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('新的位置3'));
+  assert.doesNotMatch(await watermark(page), /停车场/);
+  assert.equal(await page.locator('#toggle-poi').getAttribute('aria-pressed'), 'false');
+  await page.click('#toggle-poi');
+  await page.click('#toggle-manual-addr');
+  assert.equal(await page.locator('#toggle-poi').getAttribute('aria-pressed'), 'false');
+  assert.match(await watermark(page), /手填地址（未核验）：自填位置/);
+});
+
+test('gallery and preview stop active GPS watches and only resume when returning to the camera', async t => {
+  const { page, requests } = await setup(t);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  await page.evaluate(() => {
+    window.watches = [];
+    window.cleared = [];
+    Object.defineProperty(navigator.geolocation, 'watchPosition', { configurable: true, value: success => window.watches.push(success) - 1 });
+    navigator.geolocation.clearWatch = id => window.cleared.push(id);
+  });
+  await refresh(page);
+  await page.click('#btn-gallery');
+  assert.deepEqual(await page.evaluate(() => window.cleared), [0]);
+  await page.click('[data-close-panel="gallery-panel"]');
+  await cameraReady(page);
+  await page.waitForFunction(() => window.watches.length === 2);
+  await photoMetadata(page);
+  assert.deepEqual(await page.evaluate(() => window.cleared), [0, 1]);
+  await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    for (const success of window.watches) success({ timestamp: Date.now(), coords: { ...window.testPosition } });
+  });
+  assert.equal(await page.evaluate(() => window.watches.length), 2);
+  assert.equal(requests.length, 1);
+  await page.click('#preview-close');
+  await cameraReady(page);
+  await page.waitForFunction(() => window.watches.length === 3);
+  await page.evaluate(() => window.watches[2]({ timestamp: Date.now(), coords: { ...window.testPosition } }));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  assert.deepEqual(await page.evaluate(() => window.cleared), [0, 1, 2]);
+  assert.equal(requests.length, 2);
+});
+
+test('automatic refresh preserves a valid label while waiting but never combines the old address with new coordinates', async t => {
+  const { page } = await setup(t, () => addressResponse('上一次地址', [{ name: '上一次商店', distance: '8' }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('上一次地址'));
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', { value: () => now() + 25000 });
+    window.clockOffset = 25000;
+    navigator.geolocation.getCurrentPosition = success => { window.nextFix = success; };
+    window.fetch = () => new Promise(() => {});
+    document.dispatchEvent(new Event('pointerdown'));
+  });
+  await page.waitForFunction(() => window.nextFix !== undefined);
+  assert.match(await watermark(page), /上一次地址/);
+  await page.evaluate(() => window.nextFix({ timestamp: Date.now(), coords: { ...window.testPosition, latitude: 30.3 } }));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('正在查询中文地址'));
+  assert.doesNotMatch(await watermark(page), /上一次/);
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.lat, 30.3);
+  assert.equal(evidence.locationAtStart.address, null);
+  assert.equal(evidence.locationAtStart.nearbyPlace, null);
+  assert.doesNotMatch(JSON.stringify(evidence), /上一次/);
+});
+
+test('an address provider ignoring abort cannot leave a pending status or apply late data after timeout', async t => {
+  const { page } = await setup(t, () => addressResponse('正常响应'));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('正常响应'));
+  await page.evaluate(() => {
+    const timer = window.setTimeout;
+    window.setTimeout = (fn, delay, ...args) => timer(fn, delay === 5000 ? 50 : delay, ...args);
+    window.fetch = () => new Promise(resolve => {
+      window.lateAddress = () => resolve(new Response(JSON.stringify({
+        status: '1', regeocode: { formatted_address: '超时地点' },
+      })));
+    });
+  });
+  await refresh(page);
+  await page.waitForFunction(() => window.lateAddress && document.querySelector('#wm-location-tl').textContent.includes('中文地址暂不可用'));
+  await page.evaluate(() => window.lateAddress());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.match(await watermark(page), /中文地址暂不可用/);
+  assert.doesNotMatch(await watermark(page), /正常响应|超时地点/);
 });

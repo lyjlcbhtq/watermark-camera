@@ -264,7 +264,7 @@ test('app shell, manifest and icons load offline under a GitHub Pages subpath', 
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   const keys = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v13`;
+    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v14`;
     return (await (await caches.open(name)).keys()).map(request => request.url);
   });
   const expectedShell = ['index.html', 'media-store.js', 'video-thumbnails.js', 'manifest.json', 'icon.svg',
@@ -1069,4 +1069,27 @@ test('all pending recording actions and warnings remain scrollable on small port
       assert.ok(result.accessible, `${viewport.width}x${viewport.height}: ${result.label} can be scrolled fully into view`);
     }
   }
+});
+
+test('an idle preview releases hardware after three minutes of inactivity and resumes without an accidental capture', async t => {
+  const { page } = await setup(t, { mode: 'default' });
+  await page.clock.install();
+  await page.reload();
+  await ready(page);
+  await page.clock.fastForward(160000);
+  await page.click('[data-mode="photo"]');
+  await page.clock.fastForward(30000);
+  assert.equal(await page.evaluate(() => window.mediaStreams[0].active), true, 'a recent tap resets idle time');
+  await page.clock.fastForward(151500);
+  await allStopped(page);
+  assert.equal(await page.locator('#camera-retry').textContent(), '继续取景');
+  await page.click('#camera-retry');
+  await ready(page);
+  await page.clock.fastForward(181500);
+  await allStopped(page);
+  await page.click('#shutter-btn');
+  await ready(page);
+  assert.equal(await page.evaluate(() => window.mediaStreams.length), 3);
+  assert.equal(await page.evaluate(async () => (await MediaStore.list()).length), 0);
+  assert.equal(await page.locator('#preview-modal.show').count(), 0);
 });

@@ -291,3 +291,81 @@ test('cover completion after a video is deleted cannot recreate its album entry 
   assert.equal(await page.locator('.gallery-item').count(), 0);
   assert.equal(await snapshot(page, id), null);
 });
+
+test('pending photo stays visible after closing preview, warns before navigation and clears only on commit', async t => {
+  const { page } = await setup(t);
+  await page.evaluate(() => {
+    const real = MediaStore;
+    window.storageFailure = 'UnknownError';
+    window.MediaStore = { ...real, put: record => {
+      if (window.storageFailure) throw new DOMException('Unable to write', window.storageFailure);
+      return real.put(record);
+    } };
+    navigator.storage.estimate = async () => ({ usage: 99e6, quota: 100e6 });
+  });
+  const protectedPage = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  assert.equal(await protectedPage(), false);
+  await page.click('[data-mode="photo"]');
+  await page.click('#shutter-btn');
+  await page.waitForSelector('.preview-save-hint[data-warning]');
+  assert.match(await page.locator('.preview-save-hint').textContent(), /无痕/);
+  assert.match(await page.locator('.preview-heading small').textContent(), /待保存.*[KM]B/);
+  await page.click('#preview-close');
+  assert.equal(await protectedPage(), true);
+  assert.equal(await page.locator('#btn-gallery').getAttribute('data-pending'), '1');
+  await page.click('#btn-gallery');
+  await page.click('.gallery-item');
+  await page.evaluate(() => { window.storageFailure = 'QuotaExceededError'; });
+  await page.getByRole('button', { name: '重试存入本机' }).click();
+  await page.waitForFunction(() => document.querySelector('.preview-save-hint')?.textContent.includes('空间不足'));
+  assert.equal(await protectedPage(), true);
+  await page.evaluate(() => { window.storageFailure = ''; });
+  await page.getByRole('button', { name: '重试存入本机' }).click();
+  await page.waitForFunction(() => document.querySelector('.preview-heading small')?.textContent.includes('已存本机'));
+  assert.equal(await protectedPage(), false);
+  assert.equal(await page.locator('#btn-gallery').getAttribute('data-pending'), null);
+  await page.click('#preview-close');
+  await page.waitForFunction(() => document.querySelector('#gallery-status')?.textContent.includes('可用空间'));
+  assert.equal(await page.evaluate(async () => (await MediaStore.list()).length), 1);
+});
+
+test('a failed preview leaves codec-normalized sharing and a byte-identical download available', async t => {
+  const { page } = await setup(t);
+  await page.evaluate(async () => {
+    await MediaStore.put({
+      id: 'clip', type: 'video', timestamp: 1234567,
+      blob: new Blob(['source bytes'], { type: 'video/mp4;codecs=avc1.42e01e,mp4a.40.2' }),
+      thumbnail: new Blob(['thumbnail'], { type: 'image/jpeg' }),
+    });
+    window.originalURL = URL.createObjectURL;
+    URL.createObjectURL = () => { throw new Error('No preview'); };
+    navigator.canShare = ({ files }) => files[0].type === 'video/mp4';
+    navigator.share = async ({ files }) => {
+      const [file] = files;
+      window.shareData = { bytes: await file.text(), type: file.type, name: file.name };
+    };
+  });
+  await page.click('#btn-gallery');
+  await page.click('.gallery-item');
+  await page.waitForSelector('.preview-save-hint[data-warning]');
+  assert.match(await page.locator('.preview-save-hint').textContent(), /无法预览/);
+  await page.getByRole('button', { name: '存入相册' }).click();
+  await page.waitForFunction(() => window.shareData);
+  const shared = await page.evaluate(() => window.shareData);
+  assert.equal(shared.type, 'video/mp4');
+  assert.match(shared.name, /\.mp4$/);
+  assert.equal(shared.bytes, 'source bytes');
+  await page.getByRole('button', { name: '下载原文件' }).click();
+  assert.match(await page.locator('#toast').textContent(), /无法发起下载/);
+  await page.evaluate(() => {
+    URL.createObjectURL = window.originalURL;
+    navigator.canShare = () => { throw new TypeError('File sharing unsupported'); };
+    window.File = function () { throw new Error('File wrapper unavailable'); };
+  });
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: '分享', exact: true }).click();
+  const download = await pending;
+  assert.equal(download.suggestedFilename(), shared.name);
+  assert.equal(await require('node:fs/promises').readFile(await download.path(), 'utf8'), shared.bytes);
+  assert.match(await page.evaluate(async () => (await MediaStore.get('clip')).blob.type), /;codecs=/);
+});

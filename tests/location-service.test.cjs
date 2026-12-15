@@ -274,3 +274,61 @@ test('quick acquisition reports first-fix completion without claiming precision 
   assert.equal(h.watches[0].constraints.enableHighAccuracy, false);
   assert.deepEqual(h.cleared, [0]);
 });
+
+test('a precise cached fix cannot end a watch or override a current reading', async () => {
+  const h = setup();
+  const done = h.service.start();
+  h.watches[0].success(h.fix(3, 23000));
+  assert.equal(h.service.getSnapshot().pending, true);
+  h.tick(500);
+  h.watches[0].success(h.fix(45, 0, { latitude: 30.26 }));
+  h.watches[0].success(h.fix(2, 18000));
+  assert.equal(h.service.getSnapshot().lat, 30.26);
+  h.watches[0].success(h.fix(15, 0, { latitude: 30.27 }));
+  const fix = await done;
+  assert.equal(fix.lat, 30.27);
+  assert.equal(fix.accuracy, 15);
+  assert.deepEqual(h.cleared, [0]);
+});
+
+test('automatic refresh may display the previous fix only until expiry, never reuse it as a result', async () => {
+  const h = setup();
+  const first = h.service.start();
+  const original = h.fix(9);
+  h.watches[0].success(original);
+  const before = await first;
+  h.tick(24000);
+  const refresh = h.service.start({ keepFresh: true });
+  assert.equal(h.service.getSnapshot().pending, true);
+  assert.equal(h.service.getSnapshot().timestamp, before.timestamp);
+  h.watches[1].success(original);
+  h.tick(6001);
+  assert.equal(h.service.getSnapshot().stale, true);
+  h.tick(6000);
+  const after = await refresh;
+  assert.equal(after.status, 'error');
+  assert.equal(after.lat, null);
+  assert.equal(after.timestamp, null);
+  assert.deepEqual(h.cleared, [0, 1]);
+});
+
+test('permission loss immediately clears a still-fresh position during automatic refresh', async () => {
+  const h = setup();
+  const first = h.service.start();
+  h.watches[0].success(h.fix(12));
+  await first;
+  const refresh = h.service.start({ keepFresh: true });
+  h.watches[1].failure({ code: 1 });
+  const after = await refresh;
+  assert.equal(after.error.code, 'permission-denied');
+  assert.equal(after.lat, null);
+  assert.deepEqual(h.cleared, [0, 1]);
+});
+
+test('a blocked geolocation property leaves the camera app able to initialize', async () => {
+  const h = setup({ config: { geolocation: undefined, navigator: {
+    get geolocation() { throw new Error('blocked'); },
+  } } });
+  assert.equal((await h.service.start()).error.code, 'unsupported');
+  assert.equal(h.timers.size, 0);
+});

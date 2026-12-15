@@ -17,12 +17,14 @@ before(async () => {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await (process.env.TEST_WEBKIT ? webkit : chromium).launch();
+  if (!process.env.TEST_WEBKIT) browser = await chromium.launch();
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)); });
 
 async function setup(t) {
-  const context = await browser.newContext();
+  // Playwright's temporary WebKit contexts use private browsing, which can
+  // refuse even native Blob writes. Exercise a fresh normal profile per test.
+  const context = process.env.TEST_WEBKIT ? await webkit.launchPersistentContext('') : await browser.newContext();
   t.after(() => context.close());
   const page = await context.newPage();
   const errors = [];
@@ -135,6 +137,89 @@ test('open failures reject promptly and the next operation retries instead of ca
     return { name, ids: (await MediaStore.list()).map(item => item.id) };
   });
   assert.deepEqual(result, { name: 'SecurityError', ids: ['recovered'] });
+});
+
+test('a silently closed connection reopens once before queuing a single durable write', async t => {
+  const { page } = await setup(t);
+  const result = await page.evaluate(async () => {
+    await MediaStore.list();
+    const original = IDBDatabase.prototype.transaction;
+    const attempts = [];
+    IDBDatabase.prototype.transaction = function (stores, mode, options) {
+      if (mode === 'readwrite') {
+        attempts.push(options?.durability);
+        if (attempts.length === 1) this.close();
+      }
+      return original.apply(this, arguments);
+    };
+    try {
+      await MediaStore.put({ id: 'recovered', type: 'photo', timestamp: 1, blob: new Blob(['saved']) });
+    } finally { IDBDatabase.prototype.transaction = original; }
+    return { attempts, bytes: await (await MediaStore.get('recovered')).blob.text() };
+  });
+  assert.deepEqual(result, { attempts: ['strict', 'strict'], bytes: 'saved' });
+});
+
+test('a legacy two-argument transaction accepts an original and refuses an empty replacement', async t => {
+  const { page } = await setup(t);
+  const result = await page.evaluate(async () => {
+    const original = IDBDatabase.prototype.transaction;
+    const attempts = [];
+    IDBDatabase.prototype.transaction = function (stores, mode) {
+      if (mode === 'readwrite') {
+        attempts.push(arguments.length);
+        if (arguments.length > 2) throw new TypeError('No durability options');
+      }
+      return original.apply(this, arguments);
+    };
+    const capture = { id: 'original', type: 'video', timestamp: 1, blob: new Blob(['original']) };
+    let failure;
+    try {
+      const writing = MediaStore.put(capture);
+      // Changing the caller's reference cannot orphan the media in another key.
+      capture.id = 'other';
+      capture.blob = new Blob(['other']);
+      await writing;
+      await MediaStore.put({ ...capture, id: 'original', blob: new Blob([]) });
+    } catch (error) { failure = error.name; }
+    finally { IDBDatabase.prototype.transaction = original; }
+    return { attempts, failure, bytes: await (await MediaStore.get('original')).blob.text() };
+  });
+  assert.deepEqual(result, { attempts: [3, 2], failure: 'TypeError', bytes: 'original' });
+});
+
+test('large clips can finish after the small-write deadline without losing existing work', async t => {
+  const { page } = await setup(t);
+  await page.clock.install();
+  await page.evaluate(async () => {
+    await MediaStore.put({ id: 'kept', type: 'photo', timestamp: 1, blob: new Blob(['safe']) });
+    const put = IDBObjectStore.prototype.put;
+    window.holdWrite = true;
+    window.outcome = 'pending';
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === 'media') {
+        const hold = () => {
+          window.started = true;
+          if (window.holdWrite) this.get('kept').onsuccess = hold;
+        };
+        request.onsuccess = hold;
+      }
+      return request;
+    };
+    const blob = new Blob([new Uint8Array(12 * 1024 * 1024)], { type: 'video/mp4' });
+    MediaStore.put({ id: 'clip', type: 'video', timestamp: 2, blob })
+      .then(() => { window.outcome = 'stored'; }, error => { window.outcome = error.name; });
+  });
+  await page.waitForFunction(() => window.started);
+  await page.clock.fastForward(5001);
+  assert.equal(await page.evaluate(() => window.outcome), 'pending');
+  await page.evaluate(() => { window.holdWrite = false; });
+  await page.waitForFunction(() => window.outcome !== 'pending');
+  assert.equal(await page.evaluate(() => window.outcome), 'stored');
+  await page.reload();
+  assert.deepEqual(await page.evaluate(async () => [(await MediaStore.get('clip')).blob.size,
+    await (await MediaStore.get('kept')).blob.text()]), [12 * 1024 * 1024, 'safe']);
 });
 
 test('connections close on versionchange so album deletion from another tab does not block', async t => {

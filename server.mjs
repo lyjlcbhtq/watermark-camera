@@ -56,6 +56,27 @@ async function limitedJSON(response, maxBytes = 256 * 1024) {
   }
 }
 
+// The extended map response can contain phone numbers, coordinates of other
+// places and provider diagnostics. Keep only what the camera actually renders.
+function publicAddress(data) {
+  const textFields = (source, names) => Object.fromEntries(names
+    .filter(name => typeof source?.[name] === 'string')
+    .map(name => [name, source[name]]));
+  const parts = data.addressComponent;
+  const addressComponent = textFields(parts, ['province', 'city', 'district', 'township']);
+  if (parts?.streetNumber) addressComponent.streetNumber = textFields(parts.streetNumber, ['street', 'number']);
+  const address = { ...textFields(data, ['formatted_address']), addressComponent };
+  for (const field of ['pois', 'aois']) {
+    if (!Array.isArray(data[field])) continue;
+    address[field] = data[field].filter(place => typeof place?.name === 'string' && place.name.trim())
+      .map(place => ({
+        name: place.name,
+        distance: ['number', 'string'].includes(typeof place.distance) ? place.distance : undefined,
+      }));
+  }
+  return address;
+}
+
 export function createAppServer(options = {}) {
   const root = path.resolve(options.root ?? defaultRoot);
   const prefix = basePath(options.basePath ?? process.env.CAMERA_BASE_PATH ?? '/');
@@ -74,6 +95,17 @@ export function createAppServer(options = {}) {
   let globalWindow = { until: 0, count: 0 };
   let activeRequests = 0;
 
+  // Expire locations and client addresses even if this was the last request.
+  // Cancel evicted timers so they retain neither the key nor the payload.
+  function forget(map, key) {
+    clearTimeout(map.get(key)?.timer);
+    map.delete(key);
+  }
+  function remember(map, key, value, ttl) {
+    value.timer = setTimeout(() => map.delete(key), ttl).unref();
+    map.set(key, value);
+  }
+
   function json(res, status, value, extraHeaders = {}) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
@@ -88,12 +120,12 @@ export function createAppServer(options = {}) {
     const forwarded = req.headers['x-real-ip'];
     // The bundled reverse proxy overwrites X-Real-IP; never trust arbitrary public peers.
     if (trustProxy && loopback(client) && typeof forwarded === 'string' && isIP(forwarded)) client = forwarded;
-    for (const [key, value] of clients) if (value.until <= time) clients.delete(key);
+    for (const [key, value] of clients) if (value.until <= time) forget(clients, key);
     if (globalWindow.until <= time) globalWindow = { until: time + 60000, count: 0 };
     if (globalWindow.count >= maxGlobalPerMinute) return false;
     if (!clients.has(client)) {
       if (clients.size >= maxClients) return false;
-      clients.set(client, { until: time + 60000, count: 0 });
+      remember(clients, client, { until: time + 60000, count: 0 }, 60000);
     }
     const entry = clients.get(client);
     if (entry.count >= maxPerMinute) return false;
@@ -111,14 +143,14 @@ export function createAppServer(options = {}) {
     try {
       const work = (async () => {
         const url = new URL('https://restapi.amap.com/v3/geocode/regeo');
-        url.search = new URLSearchParams({ output: 'JSON', location: coordinates, key: apiKey, radius: '100', extensions: 'all' }).toString();
+        url.search = new URLSearchParams({ output: 'JSON', location: coordinates, key: apiKey, radius: '500', extensions: 'all' }).toString();
         const response = await requestUpstream(url, { signal: controller.signal, redirect: 'error' });
         const data = await limitedJSON(response);
         if (data?.status !== '1' || !data.regeocode || typeof data.regeocode !== 'object' || Array.isArray(data.regeocode)) {
           throw new Error('Upstream service unavailable');
         }
         // Do not forward upstream debug fields, errors, request URLs or credentials.
-        return { status: '1', regeocode: data.regeocode };
+        return { status: '1', regeocode: publicAddress(data.regeocode) };
       })();
       return await Promise.race([work, deadline]);
     } finally {
@@ -143,15 +175,17 @@ export function createAppServer(options = {}) {
     if (!checkLimit(req)) return failure(res, 429, 'RATE_LIMITED', '请求较多，请稍后重试', { 'Retry-After': '60' });
     const coordinates = `${Number(longitude).toFixed(6)},${Number(latitude).toFixed(6)}`;
     const time = now();
-    for (const [key, value] of cache) if (value.until <= time) cache.delete(key);
+    for (const [key, value] of cache) if (value.until <= time) forget(cache, key);
     const cached = cache.get(coordinates);
     if (cached) return json(res, 200, cached.value);
     let task = inflight.get(coordinates);
     if (!task) {
       if (activeRequests >= maxConcurrent) return failure(res, 503, 'SERVICE_BUSY', '地址服务繁忙，请稍后重试', { 'Retry-After': '5' });
       task = geocode(coordinates).then(value => {
-        if (cache.size >= maxCacheEntries) cache.delete(cache.keys().next().value);
-        cache.set(coordinates, { value, until: now() + cacheMs });
+        if (cacheMs > 0 && maxCacheEntries > 0) {
+          if (cache.size >= maxCacheEntries) forget(cache, cache.keys().next().value);
+          remember(cache, coordinates, { value, until: now() + cacheMs }, cacheMs);
+        }
         return value;
       }).finally(() => inflight.delete(coordinates));
       inflight.set(coordinates, task);
