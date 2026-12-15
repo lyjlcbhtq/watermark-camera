@@ -14,7 +14,7 @@ after(async () => { await browser?.close(); });
 
 const addressResponse = (address, pois = []) => ({ status: '1', regeocode: { formatted_address: address, addressComponent: {}, pois } });
 
-async function setup(t, reply = () => addressResponse('浙江省杭州市西湖区测试路')) {
+async function setup(t, reply = () => addressResponse('浙江省杭州市西湖区测试路'), configured = true) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   t.after(() => context.close());
   const requests = [];
@@ -39,11 +39,12 @@ async function setup(t, reply = () => addressResponse('浙江省杭州市西湖�
     if (!file.startsWith(root + path.sep)) { await route.fulfill({ status: 404, body: '' }); return; }
     try {
       const body = await fs.readFile(file);
-      const contentType = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)] || 'application/octet-stream';
+      const contentType = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)] || 'application/octet-stream';
       await route.fulfill({ status: 200, contentType, body });
     } catch { await route.fulfill({ status: 404, body: '' }); }
   });
-  await context.addInitScript(() => {
+  await context.addInitScript(configured => {
+    if (configured) localStorage.setItem('watermark-camera-map:/watermark-camera/', 'x'.repeat(32));
     window.testPosition = { latitude: 30.25, longitude: 120.15, accuracy: 12 };
     Object.defineProperty(navigator.geolocation, 'watchPosition', { configurable: true, value: undefined });
     const now = Date.now.bind(Date);
@@ -53,7 +54,7 @@ async function setup(t, reply = () => addressResponse('浙江省杭州市西湖�
       window.locationCalls++;
       success({ timestamp: Date.now(), coords: { ...window.testPosition } });
     };
-  });
+  }, configured);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -377,4 +378,58 @@ test('an address provider ignoring abort cannot leave a pending status or apply 
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
   assert.match(await watermark(page), /中文地址暂不可用/);
   assert.doesNotMatch(await watermark(page), /正常响应|超时地点/);
+});
+
+test('unconfigured Pages records fresh coordinates locally without contacting a provider and respects location opt-out', async t => {
+  const { page, requests } = await setup(t, undefined, false);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('30.25000'));
+  assert.match(await watermark(page), /30.25000, 120.15000 \(WGS84\).*\n估计误差±12米/);
+  assert.equal(requests.length, 0);
+  await page.click('#btn-settings');
+  await page.click('[data-jump="location-group"]');
+  await page.click('#toggle-location');
+  assert.equal(await watermark(page), '');
+  assert.equal(requests.length, 0);
+});
+
+test('local map configuration persists outside exported evidence and removing it clears address and stops lookups', async t => {
+  const { page, requests } = await setup(t, undefined, false);
+  const key = 'Q'.repeat(32);
+  await page.click('#btn-settings');
+  await page.click('[data-jump="location-group"]');
+  await page.click('#map-state');
+  await page.fill('#map-input','invalid');
+  await page.click('#map-save');
+  assert.equal(requests.length, 0);
+  await page.fill('#map-input',key);
+  await page.click('#map-save');
+  assert.equal(await page.locator('#map-input').inputValue(),'');
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  assert.equal(requests.length, 1);
+  await page.reload();
+  await cameraReady(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  assert.equal(requests.length, 2);
+  await page.click('[data-mode=photo]');
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  const evidence = await page.evaluate(async () => {
+    const first = (await MediaStore.list())[0];
+    return JSON.stringify((await MediaStore.get(first.id)).evidence);
+  });
+  assert.ok(!evidence.includes(key));
+  assert.ok(!JSON.stringify(await page.evaluate(() => localStorage.getItem('watermark-camera-settings:/watermark-camera/'))).includes(key));
+  await page.click('#preview-close');
+  await cameraReady(page);
+  await page.click('#btn-settings');
+  await page.click('[data-jump="location-group"]');
+  await page.click('#map-state');
+  await page.click('#map-remove');
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('30.25000'));
+  assert.doesNotMatch(await watermark(page), /测试路/);
+  const baseline = requests.length;
+  await page.reload();
+  await cameraReady(page);
+  assert.equal(requests.length, baseline);
+  assert.equal(await page.evaluate(() => localStorage.getItem('watermark-camera-map:/watermark-camera/')), null);
 });

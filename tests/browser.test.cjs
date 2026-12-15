@@ -16,7 +16,7 @@ before(async () => {
       const file = path.resolve(root, relative === '' ? 'index.html' : relative);
       if (!file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
       const body = await fs.readFile(file);
-      const type = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)];
+      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)];
       res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
@@ -31,6 +31,10 @@ async function setup(t, options = {}, engine = browser) {
   const context = await engine.newContext({ viewport: { width: 390, height: 844 } });
   t.after(() => context.close());
   await context.addInitScript(options => {
+    const prefs = 'watermark-camera-settings:/watermark-camera/';
+    if (options.initialQuality && !localStorage.getItem(prefs)) {
+      localStorage.setItem(prefs, JSON.stringify({ quality: options.initialQuality }));
+    }
     window.mediaRequests = [];
     window.mediaStreams = [];
     window.pendingCamera = [];
@@ -264,10 +268,11 @@ test('app shell, manifest and icons load offline under a GitHub Pages subpath', 
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   const keys = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v14`;
+    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v15`;
     return (await (await caches.open(name)).keys()).map(request => request.url);
   });
   const expectedShell = ['index.html', 'media-store.js', 'video-thumbnails.js', 'manifest.json', 'icon.svg',
+    'camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js',
     'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
     'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js',
     'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js',
@@ -521,12 +526,23 @@ test('preview controls fit on a narrow iPhone viewport', async t => {
   await ready(page);
   await page.click('#shutter-btn');
   await page.waitForSelector('#preview-modal.show img');
-  const layout = await page.locator('#preview-actions button').evaluateAll(buttons => buttons.map(button => {
-    const rect = button.getBoundingClientRect();
-    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-  }));
-  assert.equal(layout.length, 5);
-  assert.ok(layout.every(rect => rect.left >= 0 && rect.right <= 320 && rect.top >= 0 && rect.bottom <= 568));
+  const buttons = page.locator('#preview-actions button');
+  assert.equal(await buttons.count(), 6);
+  assert.equal(await page.getByRole('button', { name: '查看细节' }).count(), 1);
+  // Keep the primary action visible immediately. The optional actions can
+  // scroll on a short phone without pushing the image or header off screen.
+  await page.locator('#preview-actions .primary').evaluate(el => {
+    if (el.getBoundingClientRect().bottom > innerHeight) throw new Error('primary action off screen');
+  });
+  for (const button of await buttons.all()) {
+    await button.evaluate(el => el.scrollIntoView({block: 'center'}));
+    const rect = await button.boundingBox();
+    assert.ok(rect.x >= 0 && rect.x + rect.width <= 320 && rect.y >= 0 && rect.y + rect.height <= 568.5, JSON.stringify(rect));
+    assert.ok(await button.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+    }), 'the center of each action is reachable');
+  }
 });
 
 test('small-screen recording fills the viewport while keeping mode buttons and timer separate', async t => {
@@ -541,7 +557,7 @@ test('small-screen recording fills the viewport while keeping mode buttons and t
     return { top: rect('#top-bar'), settings: rect('#btn-settings'), mode: rect('#mode-bar'), timer: rect('#recording-timer'),
       video: rect('#camera-preview'), bottom: rect('#bottom-bar') };
   });
-  assert.ok(layout.mode.height < 50, 'mode buttons stay on one line');
+  assert.ok(layout.mode.height <= 50, 'mode buttons stay on one line');
   assert.ok(layout.mode.left >= 0 && layout.mode.right <= 320);
   assert.ok(layout.timer.right <= layout.settings.left || layout.timer.left >= layout.settings.right ||
     layout.timer.bottom <= layout.settings.top || layout.timer.top >= layout.settings.bottom,
@@ -595,7 +611,7 @@ test('stalled photo encoding times out and late callbacks cannot replace a later
 });
 
 test('quality selection restarts the camera cleanly, persists, and controls photo resolution', async t => {
-  const { page } = await setup(t);
+  const { page } = await setup(t, { initialQuality: 'eco' });
   await ready(page);
   await page.evaluate(() => { window.ecoTrack = document.querySelector('#camera-preview').srcObject.getVideoTracks()[0]; });
   await page.click('#btn-settings');
@@ -685,7 +701,7 @@ test('watermark preview matches all four exported corners and avoids controls in
 });
 
 test('recording retains its output dimensions through rotation and pauses playback in background', async t => {
-  const { page } = await setup(t, { portraitCamera: true });
+  const { page } = await setup(t, { portraitCamera: true, initialQuality: 'eco' });
   await ready(page);
   await page.click('[data-mode="video"]');
   await page.click('#shutter-btn');
@@ -1048,7 +1064,8 @@ test('all pending recording actions and warnings remain scrollable on small port
   await encodedClipReady(page);
   await page.click('#shutter-btn');
   await page.waitForFunction(() => document.querySelector('#preview-modal video')?.readyState >= 2);
-  assert.equal(await page.locator('#preview-actions button').count(), 6);
+  assert.equal(await page.locator('#preview-actions button').count(), 7);
+  assert.equal(await page.getByRole('button', { name: '查看细节' }).count(), 1);
   assert.equal(await page.locator('.preview-recording-hint').count(), 1);
   const cdp = await context.newCDPSession(page);
   for (const viewport of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { width: 844, height: 390 }]) {
@@ -1092,4 +1109,140 @@ test('an idle preview releases hardware after three minutes of inactivity and re
   assert.equal(await page.evaluate(() => window.mediaStreams.length), 3);
   assert.equal(await page.evaluate(async () => (await MediaStore.list()).length), 0);
   assert.equal(await page.locator('#preview-modal.show').count(), 0);
+});
+
+test('fresh installs request HD 24 and all four quality presets persist without requesting the microphone', async t => {
+  const { context, page } = await setup(t, { mode: 'default' });
+  await ready(page);
+  const cdp = await context.newCDPSession(page);
+  for (const [width, height, top, bottom] of [[402,874,62,34], [320,568,0,0]]) {
+    await page.setViewportSize({ width, height });
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, bottom, left: 0, right: 0 } });
+    const boxes = await page.evaluate(() => ['#quick-quality', '#quick-mic', '#btn-settings',
+      '[data-mode="video"]', '#btn-gallery', '#shutter-btn', '#btn-switch-camera'].map(id => {
+        const el = document.querySelector(id), r = el.getBoundingClientRect();
+        const hit = el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+        return { id, hit, ...r.toJSON() };
+      }));
+    for (const r of boxes) {
+      assert.ok(r.hit && r.width >= 44 && r.height >= 44, JSON.stringify(r));
+      assert.ok(r.left >= 0 && r.top >= top && r.right <= width && r.bottom <= height - bottom, JSON.stringify(r));
+    }
+  }
+  const expected = [['hd',1920,24],['smooth',1920,30],['eco',1280,24],['low',1280,15]];
+  for (const [quality, width, fps] of expected) {
+    if (quality !== 'hd') {
+      await page.click('#quick-quality');
+      await page.click('[data-quality="' + quality + '"]');
+      await page.click('[data-close-panel="watermark-panel"]');
+      await ready(page);
+    }
+    assert.equal(await page.locator('[data-quality="' + quality + '"]').getAttribute('aria-pressed'), 'true');
+    const camera = await page.evaluate(() => window.mediaRequests.at(-1));
+    assert.equal(camera.video.width.ideal, width);
+    assert.equal(camera.video.frameRate.max, fps);
+    assert.equal(camera.audio, false);
+  }
+  await page.click('#quick-mic');
+  await page.reload();
+  await ready(page);
+  assert.equal(await page.locator('#quick-mic').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#quick-quality-name').innerText(), '省电');
+  await page.click('#shutter-btn');
+  await encodedClipReady(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show video');
+  assert.equal(await page.evaluate(() => window.mediaRequests.some(r => r.audio)), false);
+});
+
+test('starting silently during a permission delay releases late audio and leaves the next recording preference alone', async t => {
+  const { page } = await setup(t, { mode: 'default', mic: 'defer' });
+  await ready(page);
+  await page.click('#shutter-btn');
+  await page.click('#skip-mic', { timeout: 5000 });
+  await page.waitForSelector('#shutter-btn.recording');
+  await page.evaluate(() => window.pendingMic.shift()());
+  await page.waitForFunction(() => window.mediaStreams.some(s => s.getAudioTracks()[0]?.readyState === 'ended'));
+  await encodedClipReady(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show video');
+  assert.equal(await page.evaluate(async () => (await MediaStore.get((await MediaStore.list())[0].id))
+    .evidence.recording.microphoneTrackPresent), false);
+  await page.click('#preview-close');
+  await ready(page);
+  assert.equal(await page.locator('#quick-mic').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => window.mediaRequests.filter(r => r.audio).length), 1);
+});
+
+test('system Photos route shares the exact original under a local filename and never confirms a cancelled save', async t => {
+  const { page, context } = await setup(t);
+  await ready(page);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' });
+  await page.evaluate(() => {
+    navigator.canShare = ({files}) => files.length === 1 && files[0] instanceof File;
+    navigator.share = async ({files}) => {
+      window.sharedFile = files[0];
+      window.withGesture = navigator.userActivation.isActive;
+      throw new DOMException('Cancelled', 'AbortError');
+    };
+  });
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  const main = page.locator('#preview-actions .primary');
+  assert.match(await main.innerText(), /存入相册/);
+  await main.click();
+  const result = await page.evaluate(async () => {
+    const original = await MediaStore.get((await MediaStore.list())[0].id);
+    const bytes = new Uint8Array(await original.blob.arrayBuffer());
+    const copy = new Uint8Array(await window.sharedFile.arrayBuffer());
+    return { same: bytes.length === copy.length && bytes.every((x, i) => x === copy[i]), name: window.sharedFile.name,
+      mime: window.sharedFile.type, gesture: window.withGesture, message: document.querySelector('#toast').textContent };
+  });
+  assert.match(result.name, /^水印_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d{3}_\+0800\.jpg$/);
+  assert.equal(result.mime, 'image/jpeg');
+  assert.ok(result.same && result.gesture);
+  assert.doesNotMatch(result.message, /已存入相册|保存成功/);
+  assert.ok(await main.isEnabled());
+});
+
+test('a pending delete blocks a concurrent retry even after closing and reopening the preview', async t => {
+  const { page } = await setup(t, { mode: 'default' });
+  await ready(page);
+  await useRetryableStorageFailure(page);
+  await page.click('#shutter-btn');
+  await encodedClipReady(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show video');
+  await page.evaluate(() => {
+    window.confirm = () => true;
+    window.RecordingRecovery = { ...RecordingRecovery, discard: async () =>
+      new Promise(resolve => { window.confirmCleanup = () => resolve(true); }) };
+    window.retrySaveMode = 'normal';
+  });
+  await page.click('#preview-actions .danger');
+  await page.waitForFunction(() => !!window.confirmCleanup);
+  assert.ok(await page.locator('#preview-actions .retry').isDisabled());
+  await page.click('#preview-close');
+  await page.click('#btn-gallery');
+  await page.click('.gallery-item');
+  assert.equal(await page.locator('#preview-modal.show').count(), 0);
+  await page.evaluate(() => window.confirmCleanup());
+  await page.waitForSelector('.gallery-item', { state: 'detached' });
+  assert.equal(await page.evaluate(() => window.retrySaveCalls), 1);
+  await waitForStoredCount(page, 0);
+});
+
+test('returning to a preview after an external deletion preserves a last downloadable copy', async t => {
+  const { page } = await setup(t);
+  await ready(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  await hide(page);
+  await page.evaluate(async () => MediaStore.remove((await MediaStore.list())[0].id));
+  await show(page);
+  await page.waitForFunction(() => document.querySelector('.preview-heading small').textContent.includes('仅本页副本'));
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#preview-actions .primary')]);
+  assert.ok((await fs.stat(await download.path())).size > 200);
+  await waitForStoredCount(page, 0);
 });

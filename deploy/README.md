@@ -2,7 +2,7 @@
 
 这一目录提供可部署配置，**没有替你购买域名、部署服务器或开通存证服务**。当前实现适合把代驾接车前、交车后的水印录像与本机校验记录保留下来；它不是滴滴官方认证工具，也没有可信时间戳或第三方存证资质。
 
-已有 GitHub Pages 入口 `https://lyjlcbhtq.github.io/watermark-camera/` 在 1.6.0 中恢复原先公开在浏览器中的高德 Key，直接查询中文地址和附近地点。该兼容路径只在 `lyjlcbhtq.github.io` 启用；下面的国内自有域名部署仍使用同源代理及独立的服务端 Key。浏览器 Key 不是服务端密钥，不能拿来隐藏凭证；可以在高德控制台按该 Key 类型管理可用的限制和配额。
+[GitHub Pages 入口](https://lyjlcbhtq.github.io/watermark-camera/) 默认仅使用设备定位。该域名允许在地点设置中单独启用高德查询，配置仅存于使用者的浏览器，同源脚本可以读取。请勿在公开源码中加入服务端 Key。此前公开的 Key 可能仍留在 Git 历史或旧缓存中，建议在高德控制台更换。自托管版本使用同源代理及独立服务端 Key。
 
 ## 推荐路线：国内 HTTPS 域名 + Node 服务 + Nginx
 
@@ -44,7 +44,7 @@ node server.mjs
 node deploy/export-public.mjs /tmp/watermark-camera-public
 ```
 
-上传该目录内的文件，保留 `icons/`、`vendor/noble-hashes/` 等子目录。配置 `.js` 为 JavaScript MIME 类型，`.html` 为 HTML，禁止目录索引。目录默认首页设为 `index.html`，不要把缺失的 JS 文件也重写成首页；错误文件必须返回 404。
+上传该目录内的文件，保留 `icons/`、`vendor/noble-hashes/` 等子目录。配置 `.js` 为 JavaScript MIME 类型，`.css` 为 `text/css`，`.html` 为 HTML，禁止目录索引。目录默认首页设为 `index.html`，缺失的脚本和样式表应返回 404，避免重写成首页。
 
 - `index.html`、`sw.js`：`Cache-Control: no-cache`。
 - 其余目前未带内容哈希的文件：`Cache-Control: public, max-age=0, must-revalidate`，允许 ETag 与 gzip。不要给这些可变文件套一年缓存。

@@ -14,7 +14,7 @@ before(async () => {
       const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
       if (!file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
       const body = await fs.readFile(file);
-      const type = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json' }[path.extname(file)];
+      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)];
       res.writeHead(200, { 'Content-Type': type || 'application/octet-stream' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
@@ -93,7 +93,7 @@ test('unsupported codec construction and start fall back to browser defaults wit
   await page.click('#shutter-btn');
   await page.waitForSelector('#shutter-btn.recording');
   assert.deepEqual(await page.evaluate(() => window.codecAttempts), [
-    'video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4', 'default',
+    'video/mp4;codecs=avc1.42E028,mp4a.40.2', 'video/mp4', 'default',
   ]);
   assert.equal(await page.evaluate(() => window.codecRecorders[1].stream.getTracks().every(track => track.readyState === 'live')), true);
   await page.evaluate(() => {
@@ -349,6 +349,8 @@ async function limitedRecordingPage(t) {
   await context.addInitScript(() => {
     Object.defineProperty(navigator.geolocation, 'watchPosition', { configurable: true, value: undefined });
     navigator.geolocation.getCurrentPosition = (success, error) => error({ code: 1 });
+    // Keep the time/byte-boundary fixtures on the original 720p profile.
+    localStorage.setItem('watermark-camera-settings:/', JSON.stringify({ quality: 'eco' }));
     window.limitRecorders = [];
     window.MediaRecorder = class {
       static isTypeSupported(type) { return type === 'video/mp4'; }

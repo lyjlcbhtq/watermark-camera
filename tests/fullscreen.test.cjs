@@ -14,7 +14,7 @@ before(async () => {
       const file = path.resolve(root, '.' + (name === '/' ? '/index.html' : name));
       if (!file.startsWith(root + path.sep)) throw new Error('outside root');
       const body = await fs.readFile(file);
-      const type = { '.js': 'application/javascript', '.html': 'text/html', '.json': 'application/json' }[path.extname(file)];
+      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)];
       res.writeHead(200, { 'Content-Type': type || 'application/octet-stream' }).end(body);
     } catch { res.writeHead(404).end(); }
   });
@@ -91,8 +91,8 @@ async function watermarkLayout(page) {
     const box = layer.getBoundingClientRect();
     const scale = box.width / layer.width;
     return { video: rect('#camera-preview'), settings: rect('#btn-settings'),
-      obstacles: ['#btn-settings', '#mode-bar', '#bottom-bar', '#recording-timer.show']
-        .filter(selector => document.querySelector(selector))
+      obstacles: ['#btn-settings', '#quick-quality', '#quick-mic', '#mode-bar', '#bottom-bar', '#recording-timer.show', '#lens-dock']
+        .filter(selector => document.querySelector(selector)?.getClientRects().length)
         .map(selector => ({ selector, ...rect(selector) })),
       lines: window.visibleWatermarkLines.map(line => ({
         text: line.text, left: box.left + (line.x - (line.align === 'right' ? line.width : 0)) * scale,
@@ -127,7 +127,8 @@ test('home keeps common capture controls and settings retain framing, quality an
   const page = await setup(t);
   for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
-    assert.equal(await page.locator('#top-bar button:visible').count(), 1);
+    assert.equal(await page.locator('#top-bar #btn-settings:visible').count(), 1);
+    assert.equal(await page.locator('#top-bar #quick-quality:visible').count(), 1);
     assert.equal(await page.locator('#bottom-bar button:visible').count(), 3);
     assert.equal(await page.locator('#bottom-bar #btn-switch-camera').isVisible(), true);
     assert.equal(await page.locator('#btn-camera-fit').isVisible(), false);
@@ -244,7 +245,8 @@ test('upper watermark and settings use the safe top edge in browser and notched 
       if (scenario.width < scenario.height) {
         const first = layout.lines[0];
         const imageTop = Math.max(0, layout.video.top);
-        assert.ok(first.top <= Math.max(scenario.top, imageTop) + 24, 'top-left text uses available space beside settings');
+        assert.ok(first.top >= layout.settings.bottom, 'the full row of controls stays clear of the watermark');
+        assert.ok(first.top <= Math.max(layout.settings.bottom, imageTop) + 25, 'no unnecessary space below the controls');
       }
       if (process.env.TOP_SPACING_SCREENSHOTS) {
         await page.screenshot({ animations: 'disabled', path: `${process.env.TOP_SPACING_SCREENSHOTS}/${fill ? 'fill' : 'fit'}-${scenario.width}x${scenario.height}-safe${scenario.top}-${scenario.left}-${scenario.right}.png` });

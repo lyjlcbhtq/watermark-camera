@@ -6,8 +6,11 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.resolve(__dirname, '../sw.js'), 'utf8');
 const scope = 'https://example.test/watermark-camera/';
-const shell = ['index.html', 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
-const cacheName = (base = scope, version = 'v14') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
+const newFiles = ['camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js'];
+const shell = ['index.html', ...newFiles, 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const cacheName = (base = scope, version = 'v15') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
+const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const indexReferences = newFiles.map(name => './' + name).join(' ');
 
 function storage() {
   const entries = new Map();
@@ -20,8 +23,12 @@ function storage() {
     if (network.htmlFallback === url) return new Response('<html>missing</html>', {
       headers: { 'Content-Type': 'text/html; charset=utf-8' }
     });
-    return new Response(network.version + ':' + new URL(url).pathname, {
-      status: network.missing === url ? 404 : 200
+    const { pathname } = new URL(url);
+    if (network.badAsset === url) return network.badResponse();
+    const refs = pathname.endsWith('/index.html') ? indexReferences : pathname.endsWith('/verify.html') ? './verify.js' : '';
+    return new Response(network.version + ':' + pathname + refs, {
+      status: network.missing === url ? 404 : 200,
+      headers: { 'Content-Type': mime[path.extname(pathname)] || 'text/html' },
     });
   };
   const caches = {
@@ -54,10 +61,10 @@ function storage() {
   return { state, network, caches, fetch };
 }
 
-function worker(store, base = scope, version = 'v14') {
+function worker(store, base = scope, version = 'v15') {
   const handlers = new Map();
   const lifecycle = { skipWaiting: 0, claim: 0 };
-  vm.runInNewContext(source.replace("+ 'v14'", `+ '${version}'`), {
+  vm.runInNewContext(source.replace("+ 'v15'", `+ '${version}'`), {
     URL, Request,
     caches: store.caches,
     fetch: store.fetch,
@@ -92,6 +99,7 @@ test('installation caches the complete shell and defers replacement of open page
   await app.dispatch('install');
   assert.deepEqual([...store.state.entries.get(cacheName()).keys()], shell.map(name => scope + name));
   assert.ok(store.state.downloads.every(request => request.cache === 'reload'));
+  assert.ok(store.state.downloads.every(request => request.redirect === 'error'));
   assert.equal(app.lifecycle.skipWaiting, 0);
   assert.equal(app.lifecycle.claim, 0);
 });
@@ -118,6 +126,39 @@ test('a 200 HTML fallback for an unavailable module cannot replace a working off
   store.network.offline = true;
   const module = await previous.request(store.network.htmlFallback);
   assert.equal(await module.text(), 'new:/watermark-camera/vendor/noble-hashes/_md.js');
+});
+
+test('a missing, mislabeled or stale component cannot activate over a working shell', async () => {
+  const store = storage();
+  const previous = worker(store, scope, 'v14');
+  await previous.dispatch('install');
+  for (const [asset, type, body] of [
+    ['camera.css', 'application/octet-stream', 'body { display: flex }'],
+    ['lens-controls.js', 'text/plain', 'const lens = {};'],
+    ['capture-engine.js', 'text/javascript', '<!DOCTYPE html><html>missing</html>'],
+    ['recording-recovery.js', 'application/javascript', '   '],
+    ['review-frame.js', 'application/javascript', ''],
+    ['manifest.json', 'text/html', '<html>expired</html>'],
+    ['icons/apple-touch-icon.png', 'image/png', ''],
+    ['index.html', 'text/html', '<html>old release</html>'],
+    ['verify.html', 'text/html', '<html>missing</html>'],
+  ]) {
+    store.network.badAsset = scope + asset;
+    store.network.badResponse = () => new Response(body, { headers: { 'Content-Type': type } });
+    await assert.rejects(worker(store).dispatch('install'), /Incomplete app shell/, asset);
+    assert.equal(store.state.entries.has(cacheName()), false);
+    assert.equal(store.state.entries.has(cacheName(scope, 'v14')), true);
+  }
+  store.network.offline = true;
+  assert.equal((await previous.request(scope, { mode: 'navigate' })).status, 200);
+});
+
+test('normal server and Pages JavaScript MIME variants can install with parameters', async () => {
+  const store = storage();
+  store.network.badAsset = scope + 'review-frame.js';
+  store.network.badResponse = () => new Response('window.example = {};', { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });
+  await worker(store).dispatch('install');
+  assert.equal(store.state.entries.get(cacheName()).size, shell.length);
 });
 
 test('failed installation cleanup preserves the original error', async () => {
@@ -150,13 +191,14 @@ test('activation deletes only prior versions belonging to its own deployment pat
   const store = storage();
   const ownOld = cacheName(scope, 'v2');
   const sibling = cacheName('https://example.test/another-camera/', 'v2');
+  const nested = cacheName(scope + '-family/', 'v14');
   const legacy = 'watermark-camera-shell-v2';
-  for (const name of [ownOld, sibling, legacy, 'another-app-cache']) store.state.entries.set(name, new Map());
+  for (const name of [ownOld, sibling, nested, legacy, 'another-app-cache']) store.state.entries.set(name, new Map());
   const app = worker(store);
   await app.dispatch('install');
   await app.dispatch('activate');
   assert.equal(store.state.entries.has(ownOld), false);
-  for (const name of [cacheName(), sibling, legacy, 'another-app-cache']) assert.equal(store.state.entries.has(name), true);
+  for (const name of [cacheName(), sibling, nested, legacy, 'another-app-cache']) assert.equal(store.state.entries.has(name), true);
   assert.equal(app.lifecycle.claim, 1);
 });
 
@@ -178,7 +220,7 @@ test('offline launches and asset queries use the installed version without netwo
   store.network.offline = true;
   for (const url of [scope, scope + '?source=homescreen', scope + 'index.html?from=bookmark']) {
     const response = await app.request(url, { mode: 'navigate' });
-    assert.equal(await response.text(), 'new:/watermark-camera/index.html');
+    assert.equal(await response.text(), 'new:/watermark-camera/index.html' + indexReferences);
   }
   for (const name of shell) {
     assert.equal((await app.request(scope + name + '?v=3')).status, 200);

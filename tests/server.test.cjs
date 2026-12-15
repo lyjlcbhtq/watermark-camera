@@ -56,6 +56,23 @@ test('subpath deployment retains correct redirects, same-origin API path and wor
   for (const invalid of ['camera/', '/camera', '/../', '//', '/%2e%2e/']) assert.throws(() => createAppServer({ basePath: invalid }), TypeError);
 });
 
+test('the camera stylesheet and capture helpers are public, typed and revalidated at subpaths', async t => {
+  const { request } = await setup(t, { basePath: '/app/' });
+  for (const file of ['camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js']) {
+    const url = '/app/' + file;
+    const response = await request(url, { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(response.status, 200, file);
+    assert.match(response.headers.get('content-type'), file.endsWith('.css') ? /^text\/css/ : /^application\/javascript/);
+    assert.match(response.headers.get('cache-control'), /must-revalidate/);
+    const bytes = await fs.readFile(path.resolve(__dirname, '..', file));
+    if (bytes.length > 1024) assert.equal(response.headers.get('content-encoding'), 'gzip');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+    const cached = await request(url, { headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': response.headers.get('etag') } });
+    assert.equal(cached.status, 304);
+    assert.equal((await request(url + '.map')).status, 404);
+  }
+});
+
 test('public assets have gzip, representation-specific ETags and body-free HEAD/304 responses', async t => {
   const { origin, request } = await setup(t);
   const plain = await request('/index.html', { headers: { 'Accept-Encoding': 'identity' } });
@@ -274,4 +291,16 @@ test('a subpath install can reload the verification page and compute SHA-256 ful
   assert.ok(response.fromServiceWorker());
   const digest = await page.evaluate(() => Evidence.hashBlob(new Blob(['offline camera'])));
   assert.equal(digest, createHash('sha256').update('offline camera').digest('hex'));
+  const { PUBLIC_FILES } = await import('../server.mjs');
+  const assets = [...PUBLIC_FILES].filter(name => name !== 'sw.js' && !name.endsWith('/LICENSE'));
+  const offline = await page.evaluate(names => Promise.all(names.map(async name => {
+    const result = await fetch('./' + name);
+    const bytes = await result.arrayBuffer();
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    return [name, Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')];
+  })), assets);
+  for (const [name, hash] of offline) {
+    const bytes = await fs.readFile(path.resolve(__dirname, '..', name));
+    assert.equal(hash, createHash('sha256').update(bytes).digest('hex'), name);
+  }
 });

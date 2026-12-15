@@ -248,6 +248,15 @@
     });
   }
 
+  // Checking for a completed original must not load a full video into memory.
+  async function has(id) {
+    if (typeof id !== 'string' || !id) throw new TypeError('缺少作品编号');
+    return transact(['media'], 'readonly', transaction => {
+      const count = transaction.objectStore('media').count(id);
+      return () => count.result > 0;
+    });
+  }
+
   async function get(id) {
     return transact(['media', 'metadata'], 'readonly', transaction => {
       const metadata = transaction.objectStore('metadata').get(id);
@@ -266,5 +275,5 @@
     });
   }
 
-  window.MediaStore = Object.freeze({ put, updatePresentation, list, listPage, get, remove });
+  window.MediaStore = Object.freeze({ put, updatePresentation, list, listPage, has, get, remove });
 })();

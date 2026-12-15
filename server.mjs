@@ -9,12 +9,13 @@ import { isIP } from 'node:net';
 // Only public application assets belong here. Never expose the repository root.
 export const PUBLIC_FILES = new Set([
   'index.html', 'sw.js', 'manifest.json', 'icon.svg', 'media-store.js', 'video-thumbnails.js',
+  'camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js',
   'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js',
   'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js',
   'vendor/noble-hashes/utils.js', 'vendor/noble-hashes/LICENSE',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ]);
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const defaultRoot = path.dirname(fileURLToPath(import.meta.url));
 const loopback = address => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address);
@@ -212,7 +213,7 @@ export function createAppServer(options = {}) {
       let entry = assets.get(name);
       if (!entry || entry.mtime !== info.mtimeMs || entry.size !== info.size) {
         const plain = await readFile(file);
-        const compressed = plain.length > 1024 && /\.(?:html|js|json|svg)$/.test(name) ? gzipSync(plain) : null;
+        const compressed = plain.length > 1024 && /\.(?:html|js|css|json|svg)$/.test(name) ? gzipSync(plain) : null;
         const etag = body => `"${createHash('sha256').update(body).digest('hex')}"`;
         entry = { mtime: info.mtimeMs, size: info.size, plain, compressed, etag: etag(plain), gzipEtag: compressed && etag(compressed) };
         assets.set(name, entry);

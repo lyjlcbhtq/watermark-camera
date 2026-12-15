@@ -17,7 +17,7 @@ before(async () => {
       const file = path.resolve(root, relative || 'index.html');
       if (!file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
       const body = await fs.readFile(file);
-      const type = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)];
+      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }[path.extname(file)];
       res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
@@ -94,7 +94,7 @@ test('shutter accessible name follows photo, video and active recording', async 
   await page.waitForFunction(() => document.querySelector('#timer-display').textContent === '00:01');
   await page.getByRole('button', { name: '停止录像', exact: true }).click();
   await page.waitForSelector('#preview-modal.show video');
-  await page.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await page.getByRole('button', { name: '关闭预览，继续拍摄', exact: true }).click();
   await ready(page);
   assert.equal(await page.getByRole('button', { name: '开始录像', exact: true }).getAttribute('id'), 'shutter-btn');
   await page.locator('[data-mode="photo"]').click();
@@ -177,7 +177,10 @@ test('settings keyboard focus stays in the dialog and Escape restores the opener
   await page.locator('#watermark-panel').evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
   await page.waitForFunction(() => document.activeElement.dataset.closePanel === 'watermark-panel');
   await page.keyboard.press('Shift+Tab');
+  await page.waitForFunction(() => document.activeElement.matches('.provenance-note a'));
+  await page.keyboard.press('Shift+Tab');
   await page.waitForFunction(() => document.activeElement.dataset.size === 'xl');
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.waitForFunction(() => document.activeElement.dataset.closePanel === 'watermark-panel');
   await page.keyboard.press('Escape');
