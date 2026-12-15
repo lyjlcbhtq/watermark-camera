@@ -8,9 +8,10 @@ const source = fs.readFileSync(path.resolve(__dirname, '../sw.js'), 'utf8');
 const scope = 'https://example.test/watermark-camera/';
 const newFiles = ['camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js'];
 const shell = ['index.html', ...newFiles, 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
-const cacheName = (base = scope, version = 'v15') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
+const cacheName = (base = scope, version = 'v16') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
 const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const indexReferences = newFiles.map(name => './' + name).join(' ');
+const release = require('../package.json').version;
+const indexReferences = newFiles.map(name => './' + name).join(' ') + ` appVersion: '${release}'`;
 
 function storage() {
   const entries = new Map();
@@ -25,7 +26,8 @@ function storage() {
     });
     const { pathname } = new URL(url);
     if (network.badAsset === url) return network.badResponse();
-    const refs = pathname.endsWith('/index.html') ? indexReferences : pathname.endsWith('/verify.html') ? './verify.js' : '';
+    const refs = pathname.endsWith('/index.html') ? indexReferences : pathname.endsWith('/verify.html') ? './verify.js' :
+      pathname.endsWith('/evidence.js') ? `toolVersion: '${release}'` : '';
     return new Response(network.version + ':' + pathname + refs, {
       status: network.missing === url ? 404 : 200,
       headers: { 'Content-Type': mime[path.extname(pathname)] || 'text/html' },
@@ -61,10 +63,10 @@ function storage() {
   return { state, network, caches, fetch };
 }
 
-function worker(store, base = scope, version = 'v15') {
+function worker(store, base = scope, version = 'v16') {
   const handlers = new Map();
   const lifecycle = { skipWaiting: 0, claim: 0 };
-  vm.runInNewContext(source.replace("+ 'v15'", `+ '${version}'`), {
+  vm.runInNewContext(source.replace("+ 'v16'", `+ '${version}'`), {
     URL, Request,
     caches: store.caches,
     fetch: store.fetch,
@@ -141,6 +143,8 @@ test('a missing, mislabeled or stale component cannot activate over a working sh
     ['manifest.json', 'text/html', '<html>expired</html>'],
     ['icons/apple-touch-icon.png', 'image/png', ''],
     ['index.html', 'text/html', '<html>old release</html>'],
+    ['index.html', 'text/html', indexReferences.replace(release, '2.0.0')],
+    ['evidence.js', 'application/javascript', "toolVersion: '2.0.0'"],
     ['verify.html', 'text/html', '<html>missing</html>'],
   ]) {
     store.network.badAsset = scope + asset;

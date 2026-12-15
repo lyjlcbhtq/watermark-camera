@@ -14,7 +14,7 @@ after(async () => { await browser?.close(); });
 
 const addressResponse = (address, pois = []) => ({ status: '1', regeocode: { formatted_address: address, addressComponent: {}, pois } });
 
-async function setup(t, reply = () => addressResponse('浙江省杭州市西湖区测试路'), configured = true) {
+async function setup(t, reply = () => addressResponse('浙江省杭州市西湖区测试路'), configured = false) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   t.after(() => context.close());
   const requests = [];
@@ -24,7 +24,8 @@ async function setup(t, reply = () => addressResponse('浙江省杭州市西湖�
       // Deliberately retain only safe request details: never log or assert a key value.
       const request = { path: url.pathname, location: url.searchParams.get('location'),
         radius: url.searchParams.get('radius'), extensions: url.searchParams.get('extensions'),
-        output: url.searchParams.get('output'), hasKey: Boolean(url.searchParams.get('key')) };
+        output: url.searchParams.get('output'), hasKey: Boolean(url.searchParams.get('key')),
+        usingTestOverride: url.searchParams.get('key') === 'x'.repeat(32) };
       requests.push(request);
       const data = await reply(requests.length, request);
       await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(data) });
@@ -44,7 +45,9 @@ async function setup(t, reply = () => addressResponse('浙江省杭州市西湖�
     } catch { await route.fulfill({ status: 404, body: '' }); }
   });
   await context.addInitScript(configured => {
-    if (configured) localStorage.setItem('watermark-camera-map:/watermark-camera/', 'x'.repeat(32));
+    if (configured && !localStorage.getItem('watermark-camera-map:/watermark-camera/')) {
+      localStorage.setItem('watermark-camera-map:/watermark-camera/', 'x'.repeat(32));
+    }
     window.testPosition = { latitude: 30.25, longitude: 120.15, accuracy: 12 };
     Object.defineProperty(navigator.geolocation, 'watchPosition', { configurable: true, value: undefined });
     const now = Date.now.bind(Date);
@@ -163,7 +166,8 @@ test('map errors and the address timeout clear the old address while camera capt
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('原来的中文地址'));
   await refresh(page);
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('中文地址暂不可用'));
-  assert.doesNotMatch(await watermark(page), /原来的中文地址|原地点|WGS84|120\.15/);
+  assert.doesNotMatch(await watermark(page), /原来的中文地址|原地点/);
+  assert.match(await watermark(page), /30\.25000, 120\.15000 \(WGS84\)/);
   assert.equal(await page.locator('#poi-section').isVisible(), false);
   await page.evaluate(() => {
     const nativeFetch = window.fetch.bind(window);
@@ -186,7 +190,8 @@ test('map errors and the address timeout clear the old address while camera capt
   assert.equal(await page.evaluate(() => window.addressAborted), true, 'preview stops the map lookup immediately');
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('中文地址暂不可用'), null, { timeout: 8000 });
   assert.match(await watermark(page), /估计误差±12米/);
-  assert.doesNotMatch(await watermark(page), /原来的中文地址|原地点|WGS84/);
+  assert.doesNotMatch(await watermark(page), /原来的中文地址|原地点/);
+  assert.match(await watermark(page), /30\.25000, 120\.15000 \(WGS84\)/);
 });
 
 test('a late address response cannot replace a newer position even if the provider ignores cancellation', async t => {
@@ -380,36 +385,52 @@ test('an address provider ignoring abort cannot leave a pending status or apply 
   assert.doesNotMatch(await watermark(page), /正常响应|超时地点/);
 });
 
-test('unconfigured Pages records fresh coordinates locally without contacting a provider and respects location opt-out', async t => {
-  const { page, requests } = await setup(t, undefined, false);
-  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('30.25000'));
-  assert.match(await watermark(page), /30.25000, 120.15000 \(WGS84\).*\n估计误差±12米/);
-  assert.equal(requests.length, 0);
+test('default Pages lookup needs no setup, coordinates-only choice persists and automatic lookup can be restored', async t => {
+  const { page, requests } = await setup(t);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('测试路'));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].hasKey, true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('watermark-camera-map:/watermark-camera/')), null);
   await page.click('#btn-settings');
   await page.click('[data-jump="location-group"]');
+  await page.click('#map-state');
+  await page.click('#map-remove');
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('30.25000'));
+  assert.match(await watermark(page), /30\.25000, 120\.15000 \(WGS84\).*\n估计误差±12米/);
+  await page.reload();
+  await cameraReady(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('30.25000'));
+  assert.equal(requests.length, 1);
+  await page.click('#btn-settings');
+  await page.click('[data-jump="location-group"]');
+  await page.click('#map-state');
+  await page.click('#map-default');
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('测试路'));
+  assert.equal(requests.length, 2);
   await page.click('#toggle-location');
   assert.equal(await watermark(page), '');
-  assert.equal(requests.length, 0);
+  assert.equal(requests.length, 2);
 });
 
 test('local map configuration persists outside exported evidence and removing it clears address and stops lookups', async t => {
   const { page, requests } = await setup(t, undefined, false);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
   const key = 'Q'.repeat(32);
   await page.click('#btn-settings');
   await page.click('[data-jump="location-group"]');
   await page.click('#map-state');
   await page.fill('#map-input','invalid');
   await page.click('#map-save');
-  assert.equal(requests.length, 0);
+  assert.equal(requests.length, 1);
   await page.fill('#map-input',key);
   await page.click('#map-save');
   assert.equal(await page.locator('#map-input').inputValue(),'');
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   await page.reload();
   await cameraReady(page);
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   await page.click('[data-mode=photo]');
   await page.click('#shutter-btn');
   await page.waitForSelector('#preview-modal.show img');
@@ -431,5 +452,58 @@ test('local map configuration persists outside exported evidence and removing it
   await page.reload();
   await cameraReady(page);
   assert.equal(requests.length, baseline);
-  assert.equal(await page.evaluate(() => localStorage.getItem('watermark-camera-map:/watermark-camera/')), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('watermark-camera-map:/watermark-camera/')), 'off');
+});
+
+test('a quota response pauses automatic map traffic while updating GPS, and explicit retry can restore the address', async t => {
+  const { page, requests } = await setup(t, n => n === 1 ? { status: '0', infocode: '10003' } : addressResponse('恢复的中文地址'));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('中文地址暂不可用'));
+  assert.match(await watermark(page), /30\.25000, 120\.15000/);
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', { value: () => now() + 25000 });
+    window.testPosition.latitude = 30.3;
+    window.clockOffset = 25000;
+    document.dispatchEvent(new Event('pointerdown'));
+  });
+  await page.waitForFunction(() => window.locationCalls > 1 && document.querySelector('#wm-location-tl').textContent.includes('30.30000'));
+  assert.equal(requests.length, 1);
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('恢复的中文地址'));
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(await watermark(page), /30\.25000|WGS84/);
+});
+
+test('another tab can suspend online lookup and then all location sampling without an automatic restart', async t => {
+  const { context, page, requests } = await setup(t);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  const second = await context.newPage();
+  await second.goto(origin);
+  await cameraReady(second);
+  await second.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  await second.click('#btn-settings');
+  await second.click('[data-jump="location-group"]');
+  await second.click('#map-state');
+  await second.click('#map-remove');
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('WGS84'));
+  await refresh(page);
+  assert.equal(requests.length, 2);
+  await second.click('#toggle-location');
+  await page.waitForFunction(() => document.querySelector('#toggle-location').getAttribute('aria-pressed') === 'false');
+  assert.equal(await watermark(page), '');
+  await page.click('#quick-mic');
+  await page.reload();
+  await cameraReady(page);
+  assert.equal(await page.evaluate(() => window.locationCalls), 0);
+  assert.equal(requests.length, 2);
+});
+
+test('an existing personal map setting takes priority over the default without appearing in evidence', async t => {
+  const { page, requests } = await setup(t, undefined, true);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].usingTestOverride, true);
+  assert.equal((await page.locator('#map-input').inputValue()), '');
+  const evidence = await photoMetadata(page);
+  assert.ok(!JSON.stringify(evidence).includes('x'.repeat(32)));
 });

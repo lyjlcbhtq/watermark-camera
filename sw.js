@@ -1,7 +1,8 @@
 // Bump this version whenever an app-shell file changes.
 // CacheStorage is shared by every app on an origin, including separate Pages paths.
 const CACHE_PREFIX = 'watermark-camera-shell-' + encodeURIComponent(self.registration.scope) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v15';
+const CACHE_NAME = CACHE_PREFIX + 'v16';
+const RELEASE = '2.0.1';
 const APP_SHELL = ['index.html', 'camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js', 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const shellURL = name => new URL(name, self.registration.scope).href;
 const TYPES = {
@@ -25,7 +26,11 @@ async function validateAsset(cache, name) {
   }
   const body = (await response.text()).trim();
   if (!body || (ext !== 'html' && /^(?:<!doctype\s+html|<html)\b/i.test(body))) invalid();
+  // A previous release can have exactly the same list of dependencies.
+  // Do not pin an old camera or verification record format in the new cache.
+  if (name === 'evidence.js' && !body.includes(`toolVersion: '${RELEASE}'`)) invalid();
   if (name === 'index.html') {
+    if (!body.includes(`appVersion: '${RELEASE}'`)) invalid();
     for (const dependency of ['camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js']) {
       if (!body.includes('./' + dependency)) invalid();
     }

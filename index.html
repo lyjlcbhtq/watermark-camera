@@ -217,15 +217,17 @@
     </div>
 
     <details hidden class="setting-group" id="map-options">
-      <summary id="map-state">中文地址查询（选填）</summary>
-      <p class="setting-hint">仅在可信设备上配置自己的高德 Web 服务 Key。保存在当前浏览器，同源页面可读取。查地址时将密钥和坐标发送至高德。无需配置即可拍摄和记录坐标。</p>
-      <div class="setting-row field-row">
-        <label class="setting-label" for="map-input">高德 Web 服务 Key</label>
-        <input type="password" id="map-input" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填写后保存到此浏览器">
-      </div>
+      <summary id="map-state">中文地址查询 · 自动</summary>
+      <p class="setting-hint">默认可直接查询，无需填写。只想在水印中保留坐标和误差，可停用在线查询。手填地址仍可使用。</p>
       <div class="setting-row">
-        <button class="setting-action-btn" id="map-save">保存配置</button>
-        <button class="setting-action-btn" id="map-remove">移除配置</button>
+        <button class="setting-action-btn" id="map-remove">仅用坐标</button>
+        <button class="setting-action-btn" id="map-default">恢复自动查询</button>
+      </div>
+      <div class="setting-row field-row">
+        <label class="setting-label" for="map-input">自定义高德 Web 服务 Key（选填）</label>
+        <input type="password" id="map-input" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="日常使用无需填写">
+        <p class="setting-hint">仅保存在当前浏览器，同源网页可以读取。请勿填写需保密的密钥。</p>
+        <button class="setting-action-btn" id="map-save">保存自定义配置</button>
       </div>
     </details>
     <div class="setting-group" id="poi-section" style="display:none">
@@ -292,7 +294,7 @@
       </div>
     </div>
     <div class="setting-group provenance-note">
-      <div class="setting-group-title">文件核对 · v2.0.0</div>
+      <div class="setting-group-title">文件核对 · v2.0.1</div>
       <p class="setting-hint" id="recovery-info">若系统允许且空间充足，录像时在本机临时保存已收到的片段。异常退出后可在相册查看，超过 24 小时后再次访问时清理。请及时另存。</p>
       <p class="setting-hint">时间来自设备，位置来自浏览器；本机水印未经平台认证。校验记录可能含车牌、订单和位置，只能核对文件是否一致，请谨慎分享。</p>
       <a href="./verify.html" target="_blank" rel="noopener">核对视频与校验记录 ↗</a>
@@ -581,20 +583,24 @@
     return { lat: wgsLat+dlat, lng: wgsLng+dlng };
   }
   // ==================== 位置获取：短时高精度采样，地址仅作估算 ====================
-  // Pages is static. Keep an optional per-browser configuration outside
-  // application preferences, watermarks, recovery data and evidence exports.
-  const directMap = location.hostname === 'lyjlcbhtq.github.io';
+  // This Pages deployment uses the original public AMap configuration.
+  // Custom keys stay outside capture metadata. Other sites use the local API.
+  const directMap = location.origin === 'https://lyjlcbhtq.github.io' &&
+    new URL('./', location.href).pathname === '/watermark-camera/';
   const mapSetting = 'watermark-camera-map:' + new URL('./', location.href).pathname;
   const validMapKey = value => /^[a-zA-Z0-9]{32}$/.test(value || '');
-  let pagesMapKey = '';
+  const defaultMapKey = directMap ? 'b6045d9bbac9de8d8642a71580218562' : '';
+  const mapKeyFor = override => override === 'off' ? '' : validMapKey(override) ? override : defaultMapKey;
+  let pagesMapKey = defaultMapKey;
   if (directMap) {
-    try {
-      const configured = localStorage.getItem(mapSetting);
-      if (validMapKey(configured)) pagesMapKey = configured;
-    } catch (_) { /* GPS and manual addresses remain available. */ }
+    try { pagesMapKey = mapKeyFor(localStorage.getItem(mapSetting)); }
+    catch (_) { /* The default does not require local storage. */ }
   }
 
   let addressPending = false;
+  // Map service limits are independent of GPS. Let a user retry explicitly,
+  // but avoid resending automatic lookups after quota or configuration errors.
+  let mapRetryAt = 0;
   let locationController = null;
   const IDLE_PREVIEW_MS = 3 * 60 * 1000;
   let idlePaused = false;
@@ -665,7 +671,8 @@
     // The address request follows acquisition; neither GPS nor a map API blocks camera startup.
     locationService.start({ keepFresh: automatic }).then(async snapshot => {
       if (generation !== locationGeneration || document.hidden || snapshot.lat === null || snapshot.stale) return;
-      if (!navigator.onLine || (directMap && !pagesMapKey)) return;
+      if (!navigator.onLine || (directMap && !pagesMapKey) ||
+          (automatic && performance.now() < mapRetryAt)) return;
       const controller = new AbortController();
       locationController = controller;
       addressPending = true;
@@ -695,7 +702,13 @@
         const response = await fetch(url, { signal: controller.signal, cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
         const data = response.ok ? await response.json() : null;
         if (generation !== locationGeneration || controller.signal.aborted || locationService.getSnapshot().stale) return;
+        if ([401, 403, 429].includes(response.status) ||
+            ['10001', '10002', '10003', '10004', '10005', '10009', '10010', '10012', '10021', '10044'].includes(String(data?.infocode))) {
+          mapRetryAt = performance.now() + 5 * 60 * 1000;
+          return;
+        }
         if (data?.status === '1' && data.regeocode) {
+          mapRetryAt = 0;
           const rg = data.regeocode;
           const ac = rg.addressComponent || {};
           const text = value => typeof value === 'string' ? value.trim() : '';
@@ -769,9 +782,13 @@
       else if (locationAddress) {
         const nearby = suggestedPoi(fix);
         label = `地图估算：${locationAddress}${nearby ? `\n附近：${nearby.name}（约${Math.round(nearby.dist)}米）` : ''}`;
-      } else if (directMap && !pagesMapKey && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)) {
-        label = `定位 ${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} (WGS84)`;
-      } else label = addressPending ? '正在查询中文地址' : fix.pending ? '正在优化定位' : '中文地址暂不可用';
+      } else if (Number.isFinite(fix.lat) && Number.isFinite(fix.lng)) {
+        // A valid fix is still useful if the label is slow or unavailable.
+        // Never carry an old label over to a fresh set of coordinates.
+        const state = directMap && !pagesMapKey ? '' : addressPending ? '正在查询中文地址' :
+          fix.pending ? '正在优化定位' : '中文地址暂不可用';
+        label = [state, `定位 ${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} (WGS84)`].filter(Boolean).join('\n');
+      }
     }
     return [label, positionDescription(fix)].filter(Boolean).join('\n');
   }
@@ -808,7 +825,7 @@
   function createCaptureContext(type) {
     const context = {
       id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      type, appVersion: '2.0.0', processing: 'canvas-burned-watermark',
+      type, appVersion: '2.0.1', processing: 'canvas-burned-watermark',
       timeSource: 'device-clock-unverified', startedAtDeviceMs: Date.now(),
       timezoneOffsetMinutes: new Date().getTimezoneOffset(), monotonicStart: performance.now(),
       inspection: { ...inspection, source: 'user-entered-unverified' },
@@ -3056,8 +3073,11 @@
     const input = $('map-input');
     const refresh = () => {
       input.value = '';
-      textIfChanged($('map-state'), pagesMapKey ? '中文地址查询 · 已配置' : '中文地址查询（选填）');
+      const custom = pagesMapKey && pagesMapKey !== defaultMapKey;
+      textIfChanged($('map-state'), '中文地址查询 · ' + (custom ? '自定义' : pagesMapKey ? '自动' : '仅坐标'));
+      textIfChanged($('map-remove'), custom ? '移除配置，仅用坐标' : '仅用坐标');
       $('map-remove').hidden = !pagesMapKey;
+      $('map-default').hidden = pagesMapKey === defaultMapKey;
       $('location-privacy').textContent = pagesMapKey
         ? '开启后向高德发送坐标查询地址。关闭后新作品不记录位置。'
         : '当前使用手机定位坐标和估计误差，可手填地址。关闭后新作品不记录位置。';
@@ -3068,24 +3088,28 @@
         if (key) localStorage.setItem(mapSetting, key);
         else localStorage.removeItem(mapSetting);
       } catch (_) { showToast('浏览器无法保存更改，请检查存储设置'); return; }
-      pagesMapKey = key;
+      pagesMapKey = mapKeyFor(key);
+      mapRetryAt = 0;
       refresh();
       stopLocation();
       clearMapResult();
       if (wmState.showLocation && cameraReady()) startLocation({ automatic: true });
       updateWatermarkOverlay();
-      showToast(key ? '已保存到此浏览器，请核对查询结果' : '已移除地图配置');
+      showToast(key === 'off' ? '已停用在线查询，仅使用本机定位' :
+        key ? '已保存到此浏览器，请核对查询结果' : '已恢复默认查询');
     };
     $('map-save').addEventListener('click', () => {
       const key = input.value.trim();
       if (!validMapKey(key)) { showToast('请检查输入的 32 位密钥'); return; }
       configure(key);
     });
-    $('map-remove').addEventListener('click', () => configure(''));
+    $('map-remove').addEventListener('click', () => configure('off'));
+    $('map-default').addEventListener('click', () => configure(null));
     options.addEventListener('toggle', () => { if (!options.open) input.value = ''; });
     window.addEventListener('storage', event => {
       if (event.storageArea === localStorage && (event.key === mapSetting || event.key === null)) {
-        pagesMapKey = validMapKey(event.newValue) ? event.newValue : '';
+        mapRetryAt = 0;
+        pagesMapKey = mapKeyFor(event.newValue);
         refresh();
         stopLocation();
         clearMapResult();
@@ -3222,6 +3246,19 @@
     $('toggle-date').addEventListener('click', () => {
       wmState.showDate = !wmState.showDate;
       $('toggle-date').classList.toggle('on', wmState.showDate);
+      updateWatermarkOverlay();
+    });
+    // A second tab turning off location must also stop active requests here.
+    // Never opt another window back in without an explicit action there.
+    window.addEventListener('storage', event => {
+      if (event.key !== preferencesKey || !event.newValue || !wmState.showLocation) return;
+      try {
+        if (event.storageArea !== localStorage || JSON.parse(event.newValue)?.showLocation !== false) return;
+      } catch (_) { return; }
+      wmState.showLocation = false;
+      $('toggle-location').classList.remove('on');
+      lastPreferences = JSON.stringify({ ...wmState, usePoi: false });
+      stopLocation();
       updateWatermarkOverlay();
     });
     $('toggle-location').addEventListener('click', () => {
