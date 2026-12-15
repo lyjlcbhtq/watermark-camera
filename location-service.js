@@ -1,3 +1,4 @@
+/* Camera shell 2.1.0 */
 (function (root) {
   'use strict';
 

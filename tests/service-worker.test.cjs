@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.resolve(__dirname, '../sw.js'), 'utf8');
 const scope = 'https://example.test/watermark-camera/';
 const newFiles = ['camera.css', 'capture-engine.js', 'lens-controls.js', 'recording-recovery.js', 'review-frame.js'];
 const shell = ['index.html', ...newFiles, 'media-store.js', 'video-thumbnails.js', 'location-service.js', 'evidence.js', 'evidence-worker.js', 'verify.html', 'verify.js', 'vendor/noble-hashes/sha2.js', 'vendor/noble-hashes/_md.js', 'vendor/noble-hashes/_u64.js', 'vendor/noble-hashes/utils.js', 'manifest.json', 'icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
-const cacheName = (base = scope, version = 'v16') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
+const cacheName = (base = scope, version = 'v17') => `watermark-camera-shell-${encodeURIComponent(base)}-${version}`;
 const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const release = require('../package.json').version;
 const indexReferences = newFiles.map(name => './' + name).join(' ') + ` appVersion: '${release}'`;
@@ -28,7 +28,9 @@ function storage() {
     if (network.badAsset === url) return network.badResponse();
     const refs = pathname.endsWith('/index.html') ? indexReferences : pathname.endsWith('/verify.html') ? './verify.js' :
       pathname.endsWith('/evidence.js') ? `toolVersion: '${release}'` : '';
-    return new Response(network.version + ':' + pathname + refs, {
+    const stamp = ['camera.css', 'capture-engine.js', 'location-service.js'].includes(path.basename(pathname))
+      ? '/* Camera shell ' + release + ' */' : '';
+    return new Response(stamp + network.version + ':' + pathname + refs, {
       status: network.missing === url ? 404 : 200,
       headers: { 'Content-Type': mime[path.extname(pathname)] || 'text/html' },
     });
@@ -63,10 +65,10 @@ function storage() {
   return { state, network, caches, fetch };
 }
 
-function worker(store, base = scope, version = 'v16') {
+function worker(store, base = scope, version = 'v17') {
   const handlers = new Map();
   const lifecycle = { skipWaiting: 0, claim: 0 };
-  vm.runInNewContext(source.replace("+ 'v16'", `+ '${version}'`), {
+  vm.runInNewContext(source.replace("+ 'v17'", `+ '${version}'`), {
     URL, Request,
     caches: store.caches,
     fetch: store.fetch,
@@ -135,6 +137,9 @@ test('a missing, mislabeled or stale component cannot activate over a working sh
   const previous = worker(store, scope, 'v14');
   await previous.dispatch('install');
   for (const [asset, type, body] of [
+    ['camera.css', 'text/css', '#watermark-preview { transform:translate(-50%,-50%) }'],
+    ['capture-engine.js', 'text/javascript', '/* Camera shell 2.0.1 */'],
+    ['location-service.js', 'text/javascript', '/* Camera shell 2.0.1 */'],
     ['camera.css', 'application/octet-stream', 'body { display: flex }'],
     ['lens-controls.js', 'text/plain', 'const lens = {};'],
     ['capture-engine.js', 'text/javascript', '<!DOCTYPE html><html>missing</html>'],

@@ -188,6 +188,44 @@ test('settings keyboard focus stays in the dialog and Escape restores the opener
   await page.waitForFunction(() => document.activeElement.id === 'btn-settings');
 });
 
+test('the focused field and Done remain reachable when the keyboard shrinks and pans the visual viewport', async t => {
+  const page = await setup(t);
+  const done = page.locator('#watermark-panel .panel-close');
+  for (const [width, height, visible, offset, id] of [
+    [402, 681, 358, 0, 'vehicle-label'],
+    [756, 352, 159, 187, 'manual-addr-input'],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.click('#btn-settings');
+    await page.locator('#' + id).fill('测试');
+    await page.evaluate(({ visible, offset }) => {
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: visible });
+      Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: offset });
+      visualViewport.dispatchEvent(new Event('resize'));
+      visualViewport.dispatchEvent(new Event('scroll'));
+    }, { visible, offset });
+    await page.waitForFunction(id => {
+      const input = document.getElementById(id);
+      const field = input.getBoundingClientRect();
+      const done = document.querySelector('#watermark-panel .panel-close').getBoundingClientRect();
+      return document.activeElement === input && done.top >= visualViewport.offsetTop &&
+        field.top >= done.bottom && field.bottom <= visualViewport.offsetTop + visualViewport.height &&
+        document.elementFromPoint(field.x + field.width / 2, field.y + field.height / 2) === input;
+    }, id);
+    await done.click();
+    await page.waitForSelector('#watermark-panel.show, #watermark-panel.editing', { state: 'detached' });
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await page.click('#btn-settings');
+    assert.ok(await page.locator('#watermark-panel .setting-jumps').isVisible());
+    assert.equal(await page.inputValue('#' + id), '测试');
+    await done.click();
+  }
+});
+
 test('enabling nearest place selects the first result and updates announced state', async t => {
   const page = await setup(t, { pois: [
     { name: '最近的公园', distance: '25' },

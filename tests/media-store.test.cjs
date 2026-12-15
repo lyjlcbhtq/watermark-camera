@@ -284,9 +284,15 @@ test('a transaction that never commits is aborted at the deadline and a later op
     await MediaStore.put({ id: 'kept', type: 'photo', timestamp: 1, blob: new Blob(['safe']) });
     window.originalGetAll = IDBObjectStore.prototype.getAll;
     window.keepAliveRequests = 0;
+    window.observedAbort = false;
     IDBObjectStore.prototype.getAll = function (...args) {
       const request = window.originalGetAll.apply(this, args);
+      this.transaction.addEventListener('abort', () => { window.observedAbort = true; });
       const keepAlive = () => {
+        // Chromium can dispatch a queued success after the test's injected
+        // deadline has aborted this transaction. Never enqueue another read
+        // from the artificial loop once the app has reported the timeout.
+        if (window.transactionOutcome === 'TimeoutError') return;
         const pending = this.get('__keep_alive__');
         window.keepAliveRequests++;
         pending.onsuccess = keepAlive;
@@ -300,6 +306,7 @@ test('a transaction that never commits is aborted at the deadline and a later op
   await page.waitForFunction(() => window.keepAliveRequests > 0);
   await page.clock.fastForward(5001);
   assert.equal(await page.evaluate(() => window.transactionOutcome), 'TimeoutError');
+  await page.waitForFunction(() => window.observedAbort);
   const list = await page.evaluate(async () => {
     IDBObjectStore.prototype.getAll = window.originalGetAll;
     return MediaStore.list();

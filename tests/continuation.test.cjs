@@ -187,6 +187,9 @@ test('one optional extension waits for commit, reuses live inputs and gives the 
   assert.equal(second.evidence.recording.stopReason, 'size-limit');
   assert.equal(second.evidence.continuation.previousId, first.id);
   assert.ok(Number.isFinite(second.evidence.continuation.gapMs) && second.evidence.continuation.gapMs >= 0);
+  const note = await page.innerText('.preview-recording-hint');
+  assert.match(note, second.evidence.continuation.gapMs < 100 ? /续录等待不到 0\.1 秒/ : /续录等待约/);
+  assert.doesNotMatch(note, /等待约 0\.0 秒/);
 });
 
 test('a large encoder burst crosses the hard size limit once, without requesting a mic for silent clips', async t => {

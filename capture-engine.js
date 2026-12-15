@@ -1,3 +1,4 @@
+/* Camera shell 2.1.0 */
 (function (root) {
   'use strict';
 
@@ -39,11 +40,15 @@
     return Math.max(800000, Math.round(profile.bitrate * Math.sqrt(fraction) / 10000) * 10000);
   }
 
-  function mimeCandidates(size, audio, recorder) {
-    // The H.264 level must fit the actual macroblock count, including portrait.
-    // Each preset stays at or below 30 fps.
+  function mimeCandidates(size, audio, recorder, outputRate = 30) {
+    // A change-driven canvas can be advertised as 60 Hz even when we only
+    // submit 24 frames/s. Some encoders validate this advertised rate after
+    // start() and silently reject *every* frame if the AVC level is too low.
+    // Each row is [level hex, maximum frame size, macroblocks per second].
     const blocks = Math.ceil(size.width / 16) * Math.ceil(size.height / 16);
-    const level = blocks <= 3600 ? '1F' : blocks <= 8192 ? '28' : null;
+    const level = [['1F', 3600, 108000], ['20', 5120, 216000],
+      ['28', 8192, 245760], ['2A', 8704, 522240]].find(
+      ([, max, perSecond]) => blocks <= max && blocks * outputRate <= perSecond)?.[0];
     const types = ['video/mp4', audio ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8', 'video/webm'];
     if (level) types.unshift('video/mp4;codecs=avc1.42E0' + level + (audio ? ',mp4a.40.2' : ''));
     // The browser default is a useful last resort when isTypeSupported is
@@ -59,12 +64,13 @@
     // timestamp jitter. Keep a small phase allowance, never add it to the rate.
     const early = Math.min(8, step * 0.2);
     let next = -Infinity, previous = -Infinity, drawnAt = -Infinity;
-    let lastMediaTime, lastPresented, fallbackFrame;
+    let lastArrival = -Infinity, nextArrival = -Infinity;
+    let lastMediaTime, lastPresented, fallbackFrame, clockOffset;
     let useClock = false;
 
     function reset(frame) {
-      next = previous = drawnAt = -Infinity;
-      lastMediaTime = lastPresented = undefined;
+      next = previous = drawnAt = lastArrival = nextArrival = -Infinity;
+      lastMediaTime = lastPresented = clockOffset = undefined;
       fallbackFrame = frame;
       useClock = false;
     }
@@ -76,17 +82,47 @@
         // A coarse/stuck media clock must not look like a frozen camera when
         // the browser explicitly reports newly presented frames.
         if (!(Number.isFinite(presented) && presented !== lastPresented)) return false;
-        useClock = true;
+      }
+      // Media time and callback time have different origins. Measure drift
+      // from their initial offset. A camera running behind in low light can
+      // otherwise lose real frames even when callbacks are already sparse.
+      if (!useClock) {
+        if (media !== undefined) clockOffset ??= now - media;
+        // Require the previous draw and this callback to both lag. One long
+        // task on the main thread does not imply a slow camera clock.
+        const lagging = media < next - early &&
+          Math.min(now - media, lastArrival - drawnAt) - clockOffset > step * 3;
+        // One late callback can leave two frames of debt on a 60 Hz display.
+        // Keep a half-frame margin before abandoning the smoother camera clock.
+        if (media === undefined || media <= previous || lagging || nextArrival - now > step * 2.5) {
+          // Preserve the rate limit across a clock change, including when
+          // an accelerated media clock gets ahead of the real-time budget.
+          useClock = true;
+          previous = drawnAt = lastArrival;
+          next = nextArrival;
+        }
       }
       lastMediaTime = media;
       lastPresented = presented;
-      const time = useClock || media === undefined ? now : media;
+      const time = useClock ? now : media;
       if (time < previous || time - previous > step * 3) {
         next = time;
         drawnAt = -Infinity;
       }
       previous = time;
-      if (time + early < next || time - drawnAt < step / 2) return false;
+      const sourceGap = time - drawnAt;
+      const arrivalGap = now - lastArrival;
+      if (sourceGap < step / 2 || arrivalGap < step / 4) return false;
+
+      // A faster source may deliver an early frame one display tick late,
+      // followed by a burst. Prefer that frame over the bunched callback.
+      // Compare intervals only. This adjustment never shifts future deadlines.
+      let adjustment = 0;
+      if (!useClock && sourceGap < step - early && Math.abs(arrivalGap - sourceGap) > early / 2) {
+        const skew = arrivalGap - (sourceGap + step) / 2;
+        adjustment = Math.max(-step / 4, Math.min(step / 4, skew));
+      }
+      if (time + early + adjustment < next) return false;
       if (readFallbackFrame) {
         // An animation callback is not proof of a camera frame. Probe only
         // when a draw is due, and don't consume a slot until pixels advance.
@@ -95,6 +131,8 @@
         fallbackFrame = frame;
       }
       drawnAt = time;
+      lastArrival = now;
+      nextArrival = Math.max(nextArrival, now) + step;
       // Retain fractional cadence for 25/30/60 Hz inputs. A delayed callback
       // is still a valid sample. Carry less than one interval of timing credit
       // and forbid bursts closer than half an interval, even after a long gap.

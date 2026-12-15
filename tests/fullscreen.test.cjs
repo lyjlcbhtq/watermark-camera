@@ -61,7 +61,12 @@ async function setup(t) {
         text, x, y, width: this.measureText(text).width,
         fontSize: Number(this.font.match(/[\d.]+(?=px)/)[0]), align: this.textAlign,
       };
-      if (this.canvas.id === 'watermark-preview') window.visibleWatermarkLines.push(line);
+      if (this.canvas.id === 'watermark-preview') {
+        // Text coordinates are relative to the full frame. Account for the
+        // translation into the compact, absolutely positioned preview layer.
+        window.inkTransform = this.getTransform();
+        window.visibleWatermarkLines.push(line);
+      }
       else {
         if (!window.captureWatermarkLines.has(this.canvas)) window.captureWatermarkLines.set(this.canvas, []);
         window.captureWatermarkLines.get(this.canvas).push(line);
@@ -88,8 +93,9 @@ async function watermarkLayout(page) {
   return page.evaluate(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
     const layer = document.querySelector('#watermark-preview');
-    const box = layer.getBoundingClientRect();
-    const scale = box.width / layer.width;
+    const tile = layer.getBoundingClientRect();
+    const scale = tile.width / layer.width;
+    const box = { left: tile.left + window.inkTransform.e * scale, top: tile.top + window.inkTransform.f * scale };
     return { video: rect('#camera-preview'), settings: rect('#btn-settings'),
       obstacles: ['#btn-settings', '#quick-quality', '#quick-mic', '#mode-bar', '#bottom-bar', '#recording-timer.show', '#lens-dock']
         .filter(selector => document.querySelector(selector)?.getClientRects().length)
@@ -122,6 +128,42 @@ async function applySafeViewport(page, viewport, insets) {
   await page.setViewportSize(viewport);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
+
+test('short landscape toolbars stay inside safe areas and save notices stay clear of the actions', async t => {
+  const page = await setup(t);
+  const viewports = [
+    { width: 568, height: 229, edge: 0, bottom: 0 },
+    { width: 874, height: 291, edge: 62, bottom: 21 },
+  ];
+  for (const { width, height, edge, bottom } of viewports) {
+    await page.evaluate(px => document.documentElement.style.setProperty('--home', px + 'px'), bottom);
+    await applySafeViewport(page, { width, height }, { left: edge, right: edge });
+    for (const button of await page.locator('#bottom-bar button').all()) {
+      const box = await button.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44);
+      assert.ok(box.y >= 0 && box.y + box.height <= height - bottom + 0.5);
+      assert.ok(box.x >= edge && box.x + box.width <= width - edge + 0.5);
+      await button.click({ trial: true });
+    }
+  }
+  await page.evaluate(() => {
+    navigator.canShare = () => true;
+    navigator.share = async () => {};
+  });
+  await page.click('[data-mode="photo"]');
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  for (const { width, height, edge, bottom } of viewports) {
+    await page.evaluate(px => document.documentElement.style.setProperty('--home', px + 'px'), bottom);
+    await applySafeViewport(page, { width, height }, { left: edge, right: edge });
+    await page.locator('#preview-actions .primary').click();
+    await page.waitForSelector('#toast.show');
+    const notice = await page.locator('#toast').boundingBox();
+    const actions = await page.locator('#preview-actions').boundingBox();
+    assert.ok(notice.x >= edge && notice.x + notice.width <= actions.x);
+    assert.ok(notice.y >= 0 && notice.y + notice.height <= height - bottom);
+  }
+});
 
 test('home keeps common capture controls and settings retain framing, quality and location', async t => {
   const page = await setup(t);
@@ -170,8 +212,9 @@ test('camera uses the whole viewport; crop preview keeps watermark visible and p
     const layout = await page.evaluate(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
       const layer = document.querySelector('#watermark-preview');
-      const box = layer.getBoundingClientRect();
-      const scale = box.width / layer.width;
+      const tile = layer.getBoundingClientRect();
+      const scale = tile.width / layer.width;
+      const box = { left: tile.left + window.inkTransform.e * scale, top: tile.top + window.inkTransform.f * scale };
       return { video: rect('#camera-preview'), settings: rect('#btn-settings'), mode: rect('#mode-bar'), bottom: rect('#bottom-bar'),
         lines: window.visibleWatermarkLines.map(line => ({
           text: line.text, left: box.left + (line.x - (line.align === 'right' ? line.width : 0)) * scale,

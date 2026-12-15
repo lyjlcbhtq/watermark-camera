@@ -93,7 +93,7 @@ test('unsupported codec construction and start fall back to browser defaults wit
   await page.click('#shutter-btn');
   await page.waitForSelector('#shutter-btn.recording');
   assert.deepEqual(await page.evaluate(() => window.codecAttempts), [
-    'video/mp4;codecs=avc1.42E028,mp4a.40.2', 'video/mp4', 'default',
+    'video/mp4;codecs=avc1.42E02A,mp4a.40.2', 'video/mp4', 'default',
   ]);
   assert.equal(await page.evaluate(() => window.codecRecorders[1].stream.getTracks().every(track => track.readyState === 'live')), true);
   await page.evaluate(() => {

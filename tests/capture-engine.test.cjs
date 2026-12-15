@@ -48,6 +48,9 @@ test('codec preferences respect actual size, audio and a broken capability probe
   const all = { isTypeSupported: () => true };
   assert.equal(mimeCandidates({ width: 720, height: 1280 }, true, all)[0], 'video/mp4;codecs=avc1.42E01F,mp4a.40.2');
   assert.equal(mimeCandidates({ width: 1080, height: 1920 }, false, all)[0], 'video/mp4;codecs=avc1.42E028');
+  assert.equal(mimeCandidates({ width: 1920, height: 1080 }, true, all, 60)[0], 'video/mp4;codecs=avc1.42E02A,mp4a.40.2');
+  assert.equal(mimeCandidates({ width: 720, height: 1280 }, false, all, 60)[0], 'video/mp4;codecs=avc1.42E020');
+  assert.equal(mimeCandidates({ width: 1080, height: 1920 }, false, all, 120)[0], 'video/mp4');
   assert.equal(mimeCandidates({ width: 1440, height: 1920 }, true, all)[0], 'video/mp4');
   const probe = { isTypeSupported(type) {
     if (type.includes('codecs')) throw new TypeError();
@@ -81,6 +84,87 @@ test('small camera jitter at the requested rate does not discard detail or infla
       if (pacer.accept(50 + n * 1000 / fps, { mediaTime, presentedFrames: n + 1 })) draws++;
     }
     assert.equal(draws, 600);
+  }
+});
+
+test('a delayed 30 Hz callback does not turn a 24 fps pan into 83/17 ms bursts', () => {
+  const pacer = createPacer(24);
+  const arrivals = [];
+  for (let n = 0; n < 300; n++) {
+    // Two callbacks per five camera frames arrive one display tick late.
+    const late = n % 5 === 1 || n % 5 === 2;
+    const now = (2 * n + Number(late)) * 1000 / 60;
+    if (pacer.accept(now, { mediaTime: 2 + n / 30, presentedFrames: n + 1 })) arrivals.push(now);
+  }
+  assert.equal(arrivals.length, 240);
+  const gaps = arrivals.slice(1).map((now, i) => now - arrivals[i]);
+  assert.ok(Math.min(...gaps) >= 33 && Math.max(...gaps) <= 50.1);
+});
+
+for (const { delayedFrame, delayTicks, phase } of [
+  { delayedFrame: 3, delayTicks: 3, phase: 0 },
+  { delayedFrame: 1, delayTicks: 9, phase: 1 },
+]) {
+  test(`a single ${delayTicks * 1000 / 60} ms delay preserves subsequent 30 Hz camera cadence`, () => {
+    const pacer = createPacer(24);
+    let draws = 0, previous = -1;
+    for (let n = 0; n < 300; n++) {
+      // A ±1 ms variation lands on opposite sides of a display refresh.
+      const jitter = (n + phase) % 2;
+      const mediaTime = 2 + n / 30 + (jitter ? 0.001 : -0.001);
+      const now = (2 * n + jitter + (n === delayedFrame ? delayTicks : 0)) * 1000 / 60;
+      if (now <= previous) continue;
+      previous = now;
+      if (pacer.accept(now, { mediaTime, presentedFrames: n + 1 }) && n >= 60) draws++;
+    }
+    // Ignore missed callbacks during the delay and check the final eight seconds.
+    assert.equal(draws, 8 * 24);
+  });
+}
+
+test('switching camera rates and low light preserve cadence on 60 and 120 Hz displays', () => {
+  for (const fps of [15, 24, 30]) {
+    for (const display of [60, 120]) {
+      const pacer = createPacer(fps);
+      let elapsed = 0, presentedFrames = 0;
+      for (const hz of [60, 24, 25, 15, 12, 30, 60]) {
+        let draws = 0;
+        for (let n = 0; n < hz * 5; n++) {
+          const t = elapsed + n / hz;
+          const now = 143.5 + Math.ceil(t * display - 1e-8) * 1000 / display;
+          if (pacer.accept(now, { mediaTime: 900 + t, presentedFrames: ++presentedFrames })) draws++;
+        }
+        // A fractional slot can straddle the change of rate.
+        assert.ok(Math.abs(draws - 5 * Math.min(fps, hz)) <= 1, `${hz} Hz to ${fps} fps at ${display} Hz`);
+        elapsed += 5;
+      }
+    }
+  }
+});
+
+test('unreliable media clocks never turn a 60 Hz callback stream into unrestricted draws', () => {
+  const clocks = [
+    () => 1, n => 3600 - n / 60, n => n / 20, n => n / 2,
+    n => n % 3 === 1 ? undefined : n / 60,
+  ];
+  for (const fps of [15, 24, 30]) {
+    for (const clock of clocks) {
+      const pacer = createPacer(fps);
+      let draws = 0;
+      for (let n = 0; n < 600; n++) {
+        if (pacer.accept(n * 1000 / 60, { mediaTime: clock(n), presentedFrames: n + 1 })) draws++;
+      }
+      assert.equal(draws, fps * 10);
+    }
+  }
+});
+
+test('a lagging camera clock does not thin out already sparse low-light frames', () => {
+  const pacer = createPacer(24);
+  for (let n = 0; n < 150; n++) {
+    // A 15 Hz camera still increments its timestamp by only 1/60 second.
+    const accepted = pacer.accept(999 + n * 1000 / 15, { mediaTime: 100 + n / 60, presentedFrames: n + 1 });
+    if (n >= 15) assert.ok(accepted);
   }
 });
 

@@ -161,6 +161,25 @@ test('a selected nearby place appears in the photograph while original device co
   assert.equal(result.location.authenticated, false);
 });
 
+test('unselecting a place during an automatic GPS refresh wins over a matching response', async t => {
+  const { page } = await setup(t, count => addressResponse('刷新位置' + count, [{ name: '停车楼', id: 'lot', distance: 9 }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('刷新位置1'));
+  await page.click('#btn-settings');
+  await page.click('#toggle-poi');
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', { value: () => now() + 25000 });
+    window.clockOffset = 25000;
+    navigator.geolocation.getCurrentPosition = success => { window.nextFix = success; };
+  });
+  await page.waitForFunction(() => window.nextFix !== undefined);
+  await page.click('#toggle-poi');
+  await page.evaluate(() => window.nextFix({ timestamp: Date.now(), coords: { ...window.testPosition } }));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('刷新位置2'));
+  assert.doesNotMatch(await watermark(page), /选定地点/);
+  assert.equal(await page.getAttribute('#toggle-poi', 'aria-pressed'), 'false');
+});
+
 test('map errors and the address timeout clear the old address while camera capture stays usable', async t => {
   const { page } = await setup(t, call => call === 1 ? addressResponse('原来的中文地址', [{ name: '原地点', distance: '10' }]) : { status: '0' });
   await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('原来的中文地址'));
@@ -305,6 +324,122 @@ test('manual address and selected place are exclusive and selection survives onl
   await page.click('#toggle-manual-addr');
   assert.equal(await page.locator('#toggle-poi').getAttribute('aria-pressed'), 'false');
   assert.match(await watermark(page), /手填地址（未核验）：自填位置/);
+});
+
+test('same-name branches, long moves, coarse fixes and distant results cannot inherit a POI selection', async t => {
+  const steps = [
+    { id: 'branch-a', distance: 8 },
+    { id: 'branch-a', distance: 9, retain: true },
+    { id: 'branch-b', distance: 10 },
+    { id: 'branch-b', distance: 450 },
+    { id: 'branch-b', distance: 11 },
+    { id: 'branch-b', distance: 12, accuracy: 500 },
+    { distance: 13 },
+    { distance: 14, latitude: 30.2501, retain: true },
+    { distance: 15, latitude: 30.3 },
+  ];
+  const { page } = await setup(t, count => {
+    const step = steps[count - 1];
+    return addressResponse('测试路' + count, [{ name: '同名便利店', id: step.id, distance: step.distance }]);
+  });
+  await page.click('#btn-settings');
+  for (const [i, step] of steps.entries()) {
+    if (i) {
+      if (await page.getAttribute('#toggle-poi', 'aria-pressed') === 'false') await page.click('#toggle-poi');
+      await page.evaluate(({ accuracy = 12, latitude = 30.25 }) => {
+        Object.assign(window.testPosition, { accuracy, latitude });
+      }, step);
+      await refresh(page);
+    }
+    await page.waitForFunction(m => document.querySelector('.poi-distance')?.textContent === m + '米', step.distance);
+    const text = await watermark(page);
+    if (step.retain) assert.match(text, /选定地点（未核验）：同名便利店/);
+    else {
+      assert.doesNotMatch(text, /选定地点/);
+      assert.ok(text.includes('地图估算：测试路' + (i + 1)));
+    }
+  }
+  await page.click('[data-close-panel="watermark-panel"]');
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.selectedPlace, null);
+  assert.equal(evidence.locationAtStart.address, '测试路9');
+});
+
+test('duplicate names have independent selection and map IDs stay out of saved records', async t => {
+  const { page } = await setup(t, () => addressResponse('测试地址', [
+    { id: 'branch-1', name: '同名餐厅', distance: 10 }, { id: 'branch-2', name: '同名餐厅', distance: 20 },
+  ]));
+  await page.click('#btn-settings');
+  await page.locator('.poi-item').nth(1).click();
+  assert.deepEqual(await page.locator('.poi-item').evaluateAll(items => items.map(el => el.getAttribute('aria-pressed'))), ['false', 'true']);
+  assert.match(await page.textContent('#location-summary'), /手选（未核验）.*同名餐厅/);
+  assert.equal(await page.getAttribute('#location-summary', 'data-precise'), 'false');
+  await page.click('[data-close-panel="watermark-panel"]');
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.selectedPlace, '同名餐厅');
+  assert.doesNotMatch(JSON.stringify(evidence), /branch-/);
+});
+
+test('an existing manual address is preserved and clearly identified instead of displaying a precise map label', async t => {
+  const { page } = await setup(t, () => addressResponse('地图地址', [{ name: '附近商店', distance: 10 }]));
+  await page.click('#btn-settings');
+  await page.click('#toggle-manual-addr');
+  await page.fill('#manual-addr-input', '手填停车场');
+  await page.reload();
+  await cameraReady(page);
+  await page.waitForSelector('.poi-item', { state: 'attached' });
+  await page.click('#btn-settings');
+  await page.click('#new-inspection');
+  assert.match(await page.textContent('#location-summary'), /手填（未核验）.*手填停车场/);
+  assert.doesNotMatch(await page.textContent('#location-summary'), /地图地址|附近商店/);
+  assert.equal(await page.getAttribute('#location-summary', 'data-precise'), 'false');
+  await page.click('[data-close-panel="watermark-panel"]');
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.manualAddress, '手填停车场');
+});
+
+test('returning a precise cached position does not imply a current vehicle location', async t => {
+  const { page } = await setup(t);
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = success => success({
+      timestamp: Date.now() - 18000, coords: { ...window.testPosition, accuracy: 3 },
+    });
+  });
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('上次定位'));
+  assert.equal(await page.getAttribute('#location-summary', 'data-precise'), 'false');
+  await page.evaluate(() => {
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    window.photoLines = [];
+    CanvasRenderingContext2D.prototype.fillText = function(line, ...args) {
+      if (!this.canvas.id) window.photoLines.push(line);
+      return original.call(this, line, ...args);
+    };
+  });
+  const evidence = await photoMetadata(page);
+  assert.ok(evidence.locationAtStart.ageMs >= 18000);
+  assert.match(await page.evaluate(() => window.photoLines.join('')), /上次定位.*估计误差±3米/);
+});
+
+test('foreground permission revocation drops the last fix and address before the next photo', async t => {
+  const { page, context, requests } = await setup(t, () => addressResponse('撤销前的位置', [{ name: '原地点', distance: 9 }]));
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('撤销前的位置'));
+  await context.grantPermissions(['camera', 'geolocation']);
+  await page.waitForFunction(async () => (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted');
+  await context.grantPermissions(['camera'], { origin: new URL(origin).origin });
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('定位被拒绝'));
+  assert.equal(await page.locator('.poi-item').count(), 0);
+  const evidence = await photoMetadata(page);
+  assert.equal(evidence.locationAtStart.lat, null);
+  assert.equal(evidence.locationAtStart.lng, null);
+  assert.doesNotMatch(JSON.stringify(evidence), /撤销前的位置|原地点/);
+  await page.click('#preview-close');
+  await cameraReady(page);
+  assert.equal(requests.length, 1);
+  await context.grantPermissions(['camera', 'geolocation'], { origin: new URL(origin).origin });
+  await refresh(page);
+  await page.waitForFunction(() => document.querySelector('#wm-location-tl').textContent.includes('地图估算'));
+  assert.equal(requests.length, 2);
 });
 
 test('gallery and preview stop active GPS watches and only resume when returning to the camera', async t => {

@@ -268,7 +268,7 @@ test('app shell, manifest and icons load offline under a GitHub Pages subpath', 
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   const keys = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v16`;
+    const name = `watermark-camera-shell-${encodeURIComponent(registration.scope)}-v17`;
     return (await (await caches.open(name)).keys()).map(request => request.url);
   });
   const expectedShell = ['index.html', 'media-store.js', 'video-thumbnails.js', 'manifest.json', 'icon.svg',
@@ -656,6 +656,10 @@ test('watermark preview matches all four exported corners and avoids controls in
     const fill = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
       const line = { text, x, y, font: this.font, fontSize: Number(this.font.match(/[\d.]+(?=px)/)[0]), width: this.measureText(text).width, alignment: this.textAlign, color: this.fillStyle };
+      if (this.canvas.id === 'watermark-preview') {
+        const { e, f } = this.getTransform();
+        window.inkOrigin = [-e, -f];
+      }
       (this.canvas.id === 'watermark-preview' ? window.previewText : window.photoText).push(line);
       return fill.call(this, text, x, y, ...args);
     };
@@ -671,17 +675,28 @@ test('watermark preview matches all four exported corners and avoids controls in
     });
     const layout = await page.evaluate(() => {
       const rect = id => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
-      return { video: rect('camera-preview'), watermark: rect('watermark-preview'), settings: rect('btn-settings'), controls: rect('bottom-bar'), mode: rect('mode-bar'), text: window.previewText, size: [document.querySelector('#watermark-preview').width, document.querySelector('#watermark-preview').height] };
+      const tile = document.querySelector('#watermark-preview');
+      const video = document.querySelector('#camera-preview');
+      return { video: rect('camera-preview'), watermark: rect('watermark-frame'), settings: rect('btn-settings'),
+        controls: rect('bottom-bar'), mode: rect('mode-bar'), text: window.previewText, size: [video.videoWidth, video.videoHeight],
+        tile: rect('watermark-preview'), pixels: [tile.width, tile.height], origin: window.inkOrigin };
     });
     for (const property of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(layout.video[property] - layout.watermark[property]) < 1);
     if (!(index % 2)) assert.ok(layout.mode.bottom <= layout.controls.y);
     assert.ok(layout.text.length > 0);
     const scale = layout.watermark.width / layout.size[0];
+    const { tile, pixels, origin } = layout;
+    assert.ok(pixels[0] * pixels[1] < layout.size[0] * layout.size[1] / 2, 'only the text area needs pixel storage');
+    assert.ok(Math.abs(tile.x - layout.watermark.x - origin[0] * scale) < 0.5);
+    assert.ok(Math.abs(tile.y - layout.watermark.y - origin[1] * scale) < 0.5);
+    assert.ok(Math.abs(tile.width - pixels[0] * scale) < 0.5);
+    assert.ok(Math.abs(tile.height - pixels[1] * scale) < 0.5);
     for (const line of layout.text) {
       const left = layout.watermark.x + (line.x - (line.alignment === 'right' ? line.width : 0)) * scale;
       const right = left + line.width * scale;
       const top = layout.watermark.y + line.y * scale;
       const bottom = top + line.fontSize * scale;
+      assert.ok(left >= tile.x - 0.5 && right <= tile.right + 0.5 && top >= tile.y - 0.5 && bottom <= tile.bottom + 0.5);
       assert.ok(left >= 0 && right <= (index % 2 ? layout.controls.x : 390));
       assert.ok(top >= 0 && bottom < (index % 2 ? 390 : layout.mode.y));
       for (const control of [layout.settings, layout.mode, layout.controls]) {
@@ -1174,6 +1189,73 @@ test('starting silently during a permission delay releases late audio and leaves
   assert.equal(await page.evaluate(() => window.mediaRequests.filter(r => r.audio).length), 1);
 });
 
+test('a pending permission or save cannot be covered by settings and the recording sheet always offers Stop', async t => {
+  const { page } = await setup(t, { mode: 'default', mic: 'defer', initialQuality: 'low' });
+  await ready(page);
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#skip-mic:visible');
+  assert.ok(await page.locator('#btn-settings').isDisabled());
+  await page.locator('#btn-settings').dispatchEvent('click');
+  assert.equal(await page.locator('#watermark-panel.show').count(), 0);
+  await page.click('#skip-mic');
+  await page.waitForSelector('#shutter-btn.recording');
+  await page.evaluate(() => window.pendingMic.shift()());
+  await page.click('#btn-settings');
+  await page.click('[data-jump="location-group"]');
+  assert.ok(await page.locator('#btn-refresh-location').isEnabled());
+  const stop = page.getByRole('button', { name: '停止录像', exact: true });
+  for (const viewport of [{ width: 402, height: 874 }, { width: 756, height: 352 }, { width: 320, height: 568 }]) {
+    await page.setViewportSize(viewport);
+    assert.equal(await stop.getAttribute('id'), 'panel-stop', 'only one accessible Stop');
+    assert.ok(await stop.isEnabled());
+    assert.ok(await stop.evaluate(button => {
+      const r = button.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && r.width >= 44 && r.height >= 44 &&
+        button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }));
+  }
+  await encodedClipReady(page);
+  await page.waitForFunction(() => document.querySelector('#panel-elapsed').textContent !== '00:00');
+  await page.evaluate(() => {
+    const store = MediaStore;
+    window.MediaStore = { ...store, async put(record) {
+      await new Promise(resolve => { window.resumeSave = resolve; });
+      return store.put(record);
+    } };
+  });
+  await stop.click();
+  await page.waitForFunction(() => !!window.resumeSave);
+  assert.equal(await page.locator('#watermark-panel.show').count(), 0);
+  assert.ok(await page.locator('#btn-settings').isDisabled());
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'shutter-btn');
+  await page.evaluate(() => window.resumeSave());
+  await page.waitForSelector('#preview-modal.show video');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'preview-close');
+  await page.click('#preview-close');
+  await ready(page);
+  assert.ok(await page.locator('#btn-settings').isEnabled());
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'shutter-btn');
+});
+
+test('an interruption while reading settings moves focus to playback and leaves no hidden sheet', async t => {
+  const { page } = await setup(t, { mode: 'default', initialQuality: 'low' });
+  await ready(page);
+  await page.click('#shutter-btn');
+  await encodedClipReady(page);
+  await page.click('#btn-settings');
+  await page.waitForSelector('#panel-stop:visible');
+  await page.evaluate(() => document.querySelector('#camera-preview').srcObject.getVideoTracks()[0]
+    .dispatchEvent(new Event('ended')));
+  await page.waitForSelector('#preview-modal.show video');
+  assert.equal(await page.locator('#watermark-panel.show, #watermark-panel-overlay.show').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'preview-close');
+  await page.click('#preview-close');
+  await ready(page);
+  await page.click('#btn-settings');
+  assert.ok(await page.locator('#panel-stop').isHidden());
+  assert.ok(await page.locator('#watermark-panel .panel-title').isVisible());
+});
+
 test('system Photos route shares the exact original under a local filename and never confirms a cancelled save', async t => {
   const { page, context } = await setup(t);
   await ready(page);
@@ -1245,4 +1327,93 @@ test('returning to a preview after an external deletion preserves a last downloa
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#preview-actions .primary')]);
   assert.ok((await fs.stat(await download.path())).size > 200);
   await waitForStoredCount(page, 0);
+});
+
+test('a stuck system share cannot trap a pending original or settle a later share', async t => {
+  const { page } = await setup(t);
+  await ready(page);
+  await useRetryableStorageFailure(page);
+  await page.evaluate(() => {
+    navigator.canShare = () => true;
+    window.shares = [];
+    navigator.share = () => new Promise((resolve, reject) => shares.push({ resolve, reject }));
+  });
+  await page.click('#shutter-btn');
+  await page.waitForSelector('#preview-modal.show img');
+  const original = await retrySaveSnapshot(page);
+  const album = page.getByRole('button', { name: '存入相册', exact: true });
+  const download = page.getByRole('button', { name: '下载原文件', exact: true });
+  const restore = page.getByRole('button', { name: /恢复操作/ });
+  await page.clock.install();
+  await album.click();
+  assert.equal(await restore.count(), 0);
+  assert.ok(await download.isDisabled());
+  await page.clock.fastForward(6200);
+  assert.equal(await page.evaluate(() => shares.length), 1);
+  await restore.click();
+  assert.ok(await download.isEnabled());
+  const [copy] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  assert.equal(createHash('sha256').update(await fs.readFile(await copy.path())).digest('hex'), original.hash);
+  assert.equal(await page.evaluate(() => shares.length), 1);
+  await album.click();
+  await page.evaluate(() => shares[0].reject(new DOMException('Late error', 'AbortError')));
+  assert.ok(await download.isDisabled());
+  await page.evaluate(() => shares[1].resolve());
+  assert.ok(await download.isEnabled());
+  await page.clock.fastForward(7000);
+  assert.equal(await restore.count(), 0);
+  assert.equal(await page.evaluate(() => shares.length), 2);
+  assert.match(await page.locator('#preview-actions .primary').innerText(), /下载原文件/);
+  await page.evaluate(() => { window.retrySaveMode = 'ok'; });
+  await page.getByRole('button', { name: '重试存入本机', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#preview-actions .primary')?.textContent.includes('存入相册'));
+  assert.match(await page.locator('.preview-save-hint').textContent(), /存储图像/);
+  assert.deepEqual(await retrySaveSnapshot(page, original.id), original);
+});
+
+test('review flags short clips, slow draws and truncated playback without presenting canvas FPS as file FPS', async t => {
+  const { page } = await setup(t);
+  await ready(page);
+  await page.evaluate(async () => {
+    const examples = [
+      ['tap', 470, 8, 62], ['slow', 10000, 70, 310],
+      ['stall', 10000, 210, 1260], ['normal', 10000, 235, 120],
+    ];
+    for (const [id, elapsedMs, compositedFrames, maxCompositorGapMs] of examples) {
+      await MediaStore.put({ id, type: 'video', timestamp: Date.now(), blob: new Blob(['fixture'], { type: 'video/mp4' }),
+        evidence: { elapsedMs, recording: { stopReason: 'manual', targetFrameRate: 24, compositedFrames, maxCompositorGapMs } } });
+    }
+  });
+  await page.click('#btn-gallery');
+  const note = page.locator('.preview-recording-hint');
+  for (const [id, phrase] of [['tap', /不足 1 秒/], ['slow', /画面更新较慢/], ['stall', /长时间停顿/]]) {
+    await page.locator('.gallery-item[data-id="' + id + '"]').click();
+    assert.match(await note.innerText(), phrase);
+    assert.doesNotMatch(await note.innerText(), /fps|帧率|掉帧/i);
+    await page.click('#preview-close');
+  }
+  await page.locator('.gallery-item[data-id="normal"]').click();
+  const media = page.locator('#preview-media-container video');
+  await media.waitFor();
+  assert.equal(await note.count(), 0);
+  const duration = value => media.evaluate((video, value) => {
+    Object.defineProperty(video, 'duration', { value, configurable: true });
+    video.dispatchEvent(new Event('durationchange'));
+  }, value);
+  await duration(Infinity);
+  assert.equal(await note.count(), 0);
+  await duration(3);
+  assert.match(await note.innerText(), /请核对结尾/);
+  await duration(12000);
+  assert.match(await note.innerText(), /时长异常/);
+  assert.equal(await page.evaluate(async () => (await MediaStore.get('normal')).durationSeconds), undefined);
+  await duration(9.95);
+  assert.equal(await note.count(), 0);
+  await page.waitForFunction(async () => (await MediaStore.get('normal')).durationSeconds === 9.95);
+  await media.evaluate(video => {
+    Object.defineProperty(video, 'readyState', { value: 2, configurable: true });
+    video.dispatchEvent(new Event('loadeddata'));
+  });
+  assert.match(await note.innerText(), /未读到视频画面/);
+  assert.ok(await page.getByRole('button', { name: '下载原文件', exact: true }).isEnabled());
 });

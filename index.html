@@ -65,7 +65,10 @@
 
   <!-- 水印实时预览 -->
   <div id="watermark-overlay">
-    <canvas id="watermark-preview" width="0" height="0" aria-hidden="true"></canvas>
+    <!-- Keep the tile aligned even on a first visit with a cached pre-2.1 stylesheet. -->
+    <div id="watermark-frame" aria-hidden="true" style="position:absolute;transform:translate(-50%,-50%)">
+      <canvas id="watermark-preview" width="0" height="0" style="transform:none"></canvas>
+    </div>
     <div class="watermark-corner wm-corner-tl" id="wm-tl">
       <span class="wm-line" id="wm-time-tl"></span>
       <span class="wm-line" id="wm-date-tl"></span>
@@ -145,6 +148,7 @@
     <div class="sheet-header">
       <div class="panel-handle"></div>
       <button type="button" class="panel-close" data-close-panel="watermark-panel" aria-label="完成水印设置">完成</button>
+      <button type="button" id="panel-stop" hidden aria-label="停止录像">停止录像<span id="panel-elapsed" aria-hidden="true"></span></button>
       <div class="panel-title">拍摄设置</div>
       <p class="panel-subtitle">单段最多 5 分钟，达到 64 MiB 提前结束</p>
       <nav class="setting-jumps" aria-label="设置分组">
@@ -294,7 +298,7 @@
       </div>
     </div>
     <div class="setting-group provenance-note">
-      <div class="setting-group-title">文件核对 · v2.0.1</div>
+      <div class="setting-group-title">文件核对 · v2.1.0</div>
       <p class="setting-hint" id="recovery-info">若系统允许且空间充足，录像时在本机临时保存已收到的片段。异常退出后可在相册查看，超过 24 小时后再次访问时清理。请及时另存。</p>
       <p class="setting-hint">时间来自设备，位置来自浏览器；本机水印未经平台认证。校验记录可能含车牌、订单和位置，只能核对文件是否一致，请谨慎分享。</p>
       <a href="./verify.html" target="_blank" rel="noopener">核对视频与校验记录 ↗</a>
@@ -412,7 +416,8 @@
 
   // 水印状态
   let nearByPois = [];      // 附近地点列表
-  let selectedPoi = '';     // 用户选择的附近地点
+  let selectedPoi = null;   // Session-only selection, including the provider ID when available.
+  let poiChoiceRevision = 0;
 
   const wmState = {
     showTime: true,
@@ -515,7 +520,7 @@
   function updateWatermarkOverlay() {
     updateModeInfo();
     const locationText = wmState.showLocation ? locationWatermarkText() : '';
-    const watermarkState = JSON.stringify({ ...wmState, inspection, selectedPoi, locationText, locationError, clockShift: activeCaptureContext?.clockShiftDetected });
+    const watermarkState = JSON.stringify({ ...wmState, inspection, locationText, locationError, clockShift: activeCaptureContext?.clockShiftDetected });
     if (watermarkState !== lastWatermarkState) {
       lastWatermarkState = watermarkState;
       watermarkRevision++;
@@ -602,6 +607,7 @@
   // but avoid resending automatic lookups after quota or configuration errors.
   let mapRetryAt = 0;
   let locationController = null;
+  const LOCATION_REFRESH_MS = 24000;
   const IDLE_PREVIEW_MS = 3 * 60 * 1000;
   let idlePaused = false;
   // Session only. An explicit retry is always available. Opening the gallery,
@@ -613,7 +619,7 @@
   function clearMapResult() {
     locationAddress = '';
     nearByPois = [];
-    selectedPoi = '';
+    selectedPoi = null;
     wmState.usePoi = false;
     $('toggle-poi').classList.remove('on');
     renderPoiList();
@@ -647,6 +653,27 @@
     locationService.stop();
   }
 
+  // The short GPS watch may already have ended when the user revokes access.
+  // A permissions query never replaces the normal device permission flow.
+  let observingLocationAccess = false;
+  async function observeLocationAccess() {
+    if (observingLocationAccess) return;
+    observingLocationAccess = true;
+    try {
+      const permission = await navigator.permissions?.query({ name: 'geolocation' });
+      if (!permission?.addEventListener) return;
+      let granted = permission.state === 'granted';
+      permission.addEventListener('change', () => {
+        const wasGranted = granted;
+        granted = permission.state === 'granted';
+        if (!wasGranted || granted || !wmState.showLocation) return;
+        locationDenied = true;
+        stopLocation();
+        logLocationSample();
+      });
+    } catch (_) { /* Older browsers report denials through geolocation only. */ }
+  }
+
   function pauseLocationSampling() {
     if (!locationPending && !addressPending) return;
     locationNeedsResume = true;
@@ -661,10 +688,13 @@
     if (automatic && (locationDenied || ['permission-denied', 'unsupported'].includes(locationService.getSnapshot().error?.code))) return;
     if (!automatic) locationDenied = false;
     if (!cameraWanted()) { locationNeedsResume = true; return; }
+    observeLocationAccess();
     locationNeedsResume = false;
     lastLocationAttemptAt = performance.now();
     const generation = ++locationGeneration;
-    const previousChoice = wmState.usePoi ? selectedPoi : '';
+    const previousChoice = selectedPoi;
+    const previousFix = previousChoice && locationService.getSnapshot();
+    const choiceRevision = poiChoiceRevision;
     locationController?.abort();
     locationController = null;
     addressPending = false;
@@ -723,11 +753,13 @@
           locationAddress = address.slice(0, 120);
           nearByPois = (Array.isArray(rg.pois) && rg.pois.length ? rg.pois : Array.isArray(rg.aois) ? rg.aois : [])
             .filter(p => p && text(p.name))
-            .map(p => ({ name: text(p.name).slice(0, 80), dist: distance(p.distance) }))
+            .map(p => ({ name: text(p.name).slice(0, 80), dist: distance(p.distance),
+              id: Number.isSafeInteger(p.id) ? String(p.id) : text(p.id) }))
             .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity)).slice(0, 20);
           // Don't silently switch to a different POI during a walk around the car.
-          if (previousChoice && !wmState.useManualAddr && nearByPois.filter(p => p.name === previousChoice).length === 1) {
-            selectPoi(previousChoice);
+          if (previousChoice && choiceRevision === poiChoiceRevision && !wmState.useManualAddr) {
+            const match = matchPreviousPoi(previousChoice, previousFix, snapshot);
+            if (match) selectPoi(match);
           }
         }
       } catch (_) { /* 坐标已可用；地址服务失败不阻断录像。 */ }
@@ -751,7 +783,7 @@
     const fix = locationService.getSnapshot();
     if (['permission-denied', 'unsupported'].includes(fix.error?.code)) return;
     const retryAfter = fix.error ? 45000 : 20000;
-    if (locationNeedsResume || ((fix.stale || fix.ageMs >= 24000) && now - lastLocationAttemptAt >= retryAfter)) {
+    if (locationNeedsResume || ((fix.stale || fix.ageMs >= LOCATION_REFRESH_MS) && now - lastLocationAttemptAt >= retryAfter)) {
       startLocation({ automatic: true });
     }
   }
@@ -759,18 +791,35 @@
     document.addEventListener(event, () => { lastActivity = performance.now(); }, { passive: true });
   }
 
+  function olderLocation(fix) {
+    // Providers can deliver cached readings even when maximumAge is zero.
+    return !fix.stale && (fix.receivedAt - fix.timestamp > 5000 || fix.ageMs >= LOCATION_REFRESH_MS);
+  }
+
   function positionDescription(fix) {
     if (!wmState.showLocation) return '已关闭地点记录';
     if (fix.lat === null) return fix.pending ? '定位中' : (locationDenied || fix.error?.code === 'permission-denied') ? '定位被拒绝' : '定位暂不可用';
     if (fix.stale) return fix.pending ? '位置已过期 · 正在更新' : '位置已过期';
-    return fix.accuracy === null ? '精度未知' : `估计误差±${Math.ceil(fix.accuracy)}米`;
+    const estimate = fix.accuracy === null ? '精度未知' : `估计误差±${Math.ceil(fix.accuracy)}米`;
+    return olderLocation(fix) ? '上次定位 · ' + estimate : estimate;
   }
 
-  function suggestedPoi(fix) {
-    const poi = nearByPois[0];
+  function suggestedPoi(fix, poi = nearByPois[0]) {
     // A coarse area estimate or an unmeasured place isn't a vehicle address.
     return !fix.stale && fix.accuracy !== null && fix.accuracy <= 100 &&
       poi && poi.dist !== null && poi.dist <= 150 ? poi : null;
+  }
+
+  function matchPreviousPoi(previous, previousFix, fix) {
+    const matches = nearByPois.filter(p => p.name === previous.name);
+    if (matches.length !== 1 || !suggestedPoi(previousFix, previous) || !suggestedPoi(fix, matches[0])) return null;
+    const match = matches[0];
+    // Two branches of the same shop can have precisely the same name.
+    if (previous.id || match.id) return previous.id === match.id ? match : null;
+    // The self-hosted proxy exposes names and distances only. In that case
+    // retain a unique choice only when both samples are within about 50 m.
+    const east = (fix.lng - previousFix.lng) * Math.cos(fix.lat * Math.PI / 180);
+    return Math.hypot(fix.lat - previousFix.lat, east) * 111320 <= 50 ? match : null;
   }
 
   function locationWatermarkText(fix = locationService.getSnapshot()) {
@@ -778,7 +827,7 @@
     let label = '';
     if (wmState.useManualAddr) label = `手填地址（未核验）：${wmState.manualAddr || '未填写'}`;
     else if (!fix.stale) {
-      if (wmState.usePoi && selectedPoi) label = `选定地点（未核验）：${selectedPoi}`;
+      if (wmState.usePoi && selectedPoi) label = `选定地点（未核验）：${selectedPoi.name}`;
       else if (locationAddress) {
         const nearby = suggestedPoi(fix);
         label = `地图估算：${locationAddress}${nearby ? `\n附近：${nearby.name}（约${Math.round(nearby.dist)}米）` : ''}`;
@@ -799,13 +848,23 @@
     const age = fix.timestamp === null ? '' : ` · 采样于 ${new Date(fix.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}（${Math.floor(fix.ageMs / 1000)}秒前）`;
     textIfChanged($('location-status-hint'), locationWatermarkText(fix) + age);
     const summary = $('location-summary');
-    const quality = fix.accuracy === null ? '精度未知' : `±${Math.ceil(fix.accuracy)}米`;
-    const place = selectedPoi || suggestedPoi(fix)?.name || locationAddress || (directMap && !pagesMapKey ? '已记录坐标' : addressPending ? '查询中文地址中' : fix.pending ? '定位中' : '中文地址暂不可用');
-    const label = fix.lat === null ? positionDescription(fix) : fix.stale ? '位置已过期 · 点此更新' : `${place} · ${quality}${fix.pending ? ' · 优化中' : ''}`;
+    const manual = wmState.showLocation && wmState.useManualAddr;
+    const older = olderLocation(fix);
+    let label;
+    if (manual) label = `手填（未核验） · ${wmState.manualAddr || '未填写'}`;
+    else if (fix.lat === null) label = positionDescription(fix);
+    else if (fix.stale) label = '位置已过期 · 点此更新';
+    else if (selectedPoi) label = `手选（未核验） · ${selectedPoi.name}`;
+    else {
+      const quality = fix.accuracy === null ? '精度未知' : `±${Math.ceil(fix.accuracy)}米`;
+      const place = suggestedPoi(fix)?.name || locationAddress || (directMap && !pagesMapKey ? '已记录坐标'
+        : addressPending ? '查询中文地址中' : fix.pending ? '' : '中文地址暂不可用');
+      label = [older && '上次定位', place, quality, fix.pending && '优化中'].filter(Boolean).join(' · ');
+    }
     if (summary.textContent !== label) summary.textContent = label;
     const hint = wmState.showLocation ? `${label}，点击刷新定位` : '已关闭地点记录，请先开启显示地点';
     if (summary.getAttribute('aria-label') !== hint) summary.setAttribute('aria-label', hint);
-    const precise = String(fix.lat !== null && !fix.stale && fix.accuracy !== null && fix.accuracy <= 30);
+    const precise = String(!manual && !selectedPoi && !older && !fix.stale && fix.accuracy !== null && fix.accuracy <= 30);
     if (summary.dataset.precise !== precise) summary.dataset.precise = precise;
   }
 
@@ -817,7 +876,7 @@
       address: valid && locationAddress || null,
       addressSource: valid && locationAddress ? 'map-estimate' : null,
       manualAddress: wmState.showLocation && wmState.useManualAddr ? wmState.manualAddr : null,
-      selectedPlace: valid && wmState.usePoi ? selectedPoi : null,
+      selectedPlace: valid && selectedPoi ? selectedPoi.name : null,
       nearbyPlace: valid && nearByPois[0] ? { name: nearByPois[0].name, distanceMeters: nearByPois[0].dist, source: 'map-nearby' } : null,
       authenticated: false };
   }
@@ -825,7 +884,7 @@
   function createCaptureContext(type) {
     const context = {
       id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      type, appVersion: '2.0.1', processing: 'canvas-burned-watermark',
+      type, appVersion: '2.1.0', processing: 'canvas-burned-watermark',
       timeSource: 'device-clock-unverified', startedAtDeviceMs: Date.now(),
       timezoneOffsetMinutes: new Date().getTimezoneOffset(), monotonicStart: performance.now(),
       inspection: { ...inspection, source: 'user-entered-unverified' },
@@ -865,9 +924,10 @@
   }
 
 
-  function selectPoi(name) {
-    selectedPoi = name;
-    wmState.usePoi = Boolean(name);
+  function selectPoi(poi) {
+    poiChoiceRevision++;
+    selectedPoi = poi;
+    wmState.usePoi = Boolean(poi);
     $('toggle-poi').classList.toggle('on', wmState.usePoi);
     if (wmState.usePoi) {
       wmState.useManualAddr = false;
@@ -886,9 +946,9 @@
       const dist = p.dist;
       const distText = dist === null ? '距离未知' : dist > 1000 ? (dist/1000).toFixed(1)+'公里' : Math.round(dist)+'米';
       const button = document.createElement('button');
-      button.className = `poi-item ${selectedPoi === p.name ? 'active' : ''}`;
+      button.className = `poi-item ${selectedPoi === p ? 'active' : ''}`;
       button.disabled = isRecording || recordingStarting || recordingFinishing;
-      button.setAttribute('aria-pressed', String(selectedPoi === p.name));
+      button.setAttribute('aria-pressed', String(selectedPoi === p));
       button.dataset.idx = i;
       const name = document.createElement('span');
       name.className = 'poi-name';
@@ -905,7 +965,7 @@
         const idx = parseInt(el.dataset.idx);
         const poi = nearByPois[idx];
         if (!poi || locationService.getSnapshot().stale) return;
-        selectPoi(poi.name);
+        selectPoi(poi);
         renderPoiList();
         updateWatermarkOverlay();
       });
@@ -1237,7 +1297,7 @@
     const key = `${size.width}:${size.height}:${watermarkKey()}`;
     if (forceLayout || layout !== lastPreviewLayout) {
       const frame = previewFrame(size.width, size.height);
-      for (const element of [video, layer]) {
+      for (const element of [video, $('watermark-frame')]) {
         element.style.left = `${frame.stage.width / 2}px`;
         element.style.top = `${frame.stage.height / 2}px`;
         element.style.width = `${frame.width}px`;
@@ -1246,10 +1306,6 @@
       lastPreviewLayout = layout;
     }
     if (!forceLayout && key === lastPreviewKey && previewInk) return;
-    if (layer.width !== size.width || layer.height !== size.height) {
-      layer.width = size.width;
-      layer.height = size.height;
-    }
     const ctx = layer.getContext('2d');
     if (!ctx || ctx.isContextLost?.()) {
       previewInk = null;
@@ -1257,11 +1313,7 @@
       else showToast('水印暂时无法显示，请重试');
       return;
     }
-    // The previous bounds include glyph overhang and shadow. A resized
-    // canvas has already been cleared by the browser.
-    if (previewInk) ctx.clearRect(...previewInk);
-    else ctx.clearRect(0, 0, size.width, size.height);
-    previewInk = drawWatermarkOnCanvas(ctx, size.width, size.height);
+    previewInk = drawWatermarkOnCanvas(ctx, size.width, size.height, true);
     lastPreviewKey = key;
   }
 
@@ -1281,7 +1333,35 @@
     ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
   }
 
-  function drawWatermarkOnCanvas(ctx, width, height) {
+  // Keep the full frame as a CSS rectangle. Only the text area needs a real
+  // RGBA backing store. Integer offsets preserve the exact source pixels when
+  // compositing. Round outward to reduce reallocations as clock digits change.
+  function sizeWatermarkLayer(ctx, width, height, x, y, right, widest, textHeight, fontSize) {
+    const margin = Math.ceil(fontSize * 1.5 + 3);
+    const start = n => Math.max(0, Math.floor((n - margin) / 32) * 32);
+    const end = (n, limit) => Math.min(limit, Math.ceil((n + margin) / 32) * 32);
+    const left = start(x - (right ? widest : 0));
+    const top = start(y);
+    const w = end(x + (right ? 0 : widest), width) - left;
+    const h = end(y + textHeight, height) - top;
+    const layer = ctx.canvas;
+    const resized = layer.width !== w || layer.height !== h;
+    if (resized) {
+      layer.width = w;
+      layer.height = h;
+    }
+    if (resized || !previewInk || left !== previewInk.left || top !== previewInk.top ||
+        width !== previewInk.width || height !== previewInk.height) {
+      layer.style.left = (100 * left / width) + '%';
+      layer.style.top = (100 * top / height) + '%';
+      layer.style.width = (100 * w / width) + '%';
+      layer.style.height = (100 * h / height) + '%';
+    }
+    ctx.clearRect(0, 0, w, h);
+    return { left, top, width, height };
+  }
+
+  function drawWatermarkOnCanvas(ctx, width, height, preview = false) {
     const bounds = watermarkBounds(width, height);
     const entries = [`${inspection.stage === 'after' ? '交车后' : '接车前'} · 车况记录`];
     if (inspection.vehicle) entries.push(`车辆（手填）：${inspection.vehicle}`);
@@ -1338,21 +1418,26 @@
     }
     const { fontSize, padding, lineHeight, lines } = best;
     ctx.font = font(fontSize);
+    const widest = Math.max(...lines.map(line => ctx.measureText(line).width));
+    ctx.restore();
+    const right = wmState.position.endsWith('r');
+    const x = bounds.left + (right ? bounds.width - padding : padding);
+    const y = bounds.top + (wmState.position.startsWith('b') ? bounds.height - padding - lines.length * lineHeight : padding);
+    const ink = preview && sizeWatermarkLayer(ctx, width, height, x, y, right, widest, lines.length * lineHeight, fontSize);
+    ctx.save();
+    if (ink) ctx.translate(-ink.left, -ink.top);
+    ctx.font = font(fontSize);
     const colorMap = { white: '#ffffff', yellow: '#ffd700', red: '#ff3b30', blue: '#5ac8fa', green: '#34c759', orange: '#ff9500' };
     ctx.fillStyle = colorMap[wmState.color] || '#ffffff';
     ctx.textBaseline = 'top';
     ctx.shadowColor = 'rgba(0,0,0,0.8)';
     ctx.shadowBlur = fontSize * 0.2;
     ctx.shadowOffsetX = ctx.shadowOffsetY = 1;
-    const right = wmState.position.endsWith('r');
     ctx.textAlign = right ? 'right' : 'left';
-    const x = bounds.left + (right ? bounds.width - padding : padding);
-    const y = bounds.top + (wmState.position.startsWith('b') ? bounds.height - padding - lines.length * lineHeight : padding);
     // A thin dark edge keeps white and yellow text readable on reflective paint.
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(1, fontSize * 0.10);
     ctx.strokeStyle = 'rgba(0,0,0,.68)';
-    const widest = Math.max(...lines.map(line => ctx.measureText(line).width));
     // A translucent backing holds contrast on reflective paint or white panels.
     // It is drawn only when the watermark changes, never as a live blur filter.
     ctx.save();
@@ -1375,12 +1460,7 @@
       ctx.fillText(line, x, y + index * lineHeight);
     });
     ctx.restore();
-    // Include the shadow and glyph overhang. Recording only copies these pixels.
-    const margin = Math.ceil(fontSize * 1.5 + 3);
-    const left = Math.max(0, Math.floor(x - (right ? widest : 0) - margin));
-    const top = Math.max(0, Math.floor(y - margin));
-    return [left, top, Math.min(width, Math.ceil(x + (right ? 0 : widest) + margin)) - left,
-      Math.min(height, Math.ceil(y + lines.length * lineHeight + margin)) - top];
+    return ink;
   }
 
   // ==================== 拍照 ====================
@@ -1502,7 +1582,7 @@
   const liveInput = track => track?.readyState === 'live' && track.enabled && !track.muted;
 
   function mayContinue(session) {
-    return session && !session.captureContext.continuation && !session.failed && !session.cameraMuted && !session.audioInterrupted &&
+    return session && !session.captureContext.continuation && !session.failed && !session.cameraMuted && !session.outputMuted && !session.audioInterrupted &&
       !session.recoveryAttempted && !session.captureContext.clockShiftDetected && !lowStorage && !pendingMedia.size &&
       cameraReady() && liveInput(stream.getVideoTracks()[0]) &&
       (!wmState.recordAudio || liveInput(microphoneStream?.getAudioTracks()[0]));
@@ -1582,13 +1662,15 @@
 
   async function finishRecording(session, interrupted = false) {
     if (session !== recordingSession || session.finished) return;
+    if (isRecording) session.checkAudio?.();
     session.finished = true;
     session.failed ||= interrupted;
     session.stopReason ||= 'unexpected-stop';
     if (session.stopReason === 'unexpected-stop') session.failed = true;
     endCaptureContext(session.captureContext);
     if (session.captureContext) session.captureContext.recording = {
-      interrupted: Boolean(session.failed), cameraMuted: Boolean(session.cameraMuted), audioInterrupted: Boolean(session.audioInterrupted),
+      interrupted: Boolean(session.failed), cameraMuted: Boolean(session.cameraMuted), outputMuted: Boolean(session.outputMuted),
+      audioInterrupted: Boolean(session.audioInterrupted),
       microphoneTrackPresent: Boolean(session.recorder.stream?.getAudioTracks().length),
       outputMimeType: session.recorder.mimeType || null,
       stopReason: session.stopReason, durationLimitMs: MAX_RECORDING_MS,
@@ -1835,7 +1917,7 @@
             if (recordingSession !== session || !isRecording) return;
             if (!previewInk || !inkContext || inkContext.isContextLost?.()) throw new Error('水印不可用');
             drawVideoFrame(recordingCtx, size.width, size.height);
-            recordingCtx.drawImage(watermark, ...previewInk, ...previewInk);
+            recordingCtx.drawImage(watermark, previewInk.left, previewInk.top);
             const submitted = performance.now();
             session.maxCompositorGapMs = Math.max(session.maxCompositorGapMs, submitted - lastDrawAt);
             session.compositedFrames++;
@@ -1851,11 +1933,20 @@
 
       function checkFrames() {
         if (!isRecording || recordingSession !== session || document.hidden) return;
+        // The app never asks to pause. A stalled encoder can otherwise leave
+        // the red timer running even though only the live preview is changing.
+        if (session.recorder.state === 'paused' || session.recorder.state === 'inactive') {
+          stopRecording('encoder-error');
+          return;
+        }
+        updateAudioStatus();
         if (videoTrack.readyState !== 'live' || !videoTrack.enabled) {
           stopRecording('camera-interrupted');
           return;
         }
-        if (outputTrack.readyState !== 'live' || !outputTrack.enabled || recordingCtx.isContextLost?.()) {
+        updateOutputStatus();
+        if (outputTrack.readyState !== 'live' || !outputTrack.enabled || recordingCtx.isContextLost?.() ||
+            (outputMutedAt !== null && performance.now() - outputMutedAt >= 4000)) {
           stopRecording('render-error');
           return;
         }
@@ -1888,11 +1979,13 @@
       drawWatermarkOnCanvas(recordingCtx, recordingCanvas.width, recordingCanvas.height);
       // The drawing loop already paces frames. A second, unsynchronized
       // capture timer drops valid changes when the camera runs at 25/30 Hz.
+      let outputRate = 60;
       try {
         canvasStream = recordingCanvas.captureStream();
       } catch (error) {
         if (!['TypeError', 'NotSupportedError'].includes(error.name)) throw error;
         canvasStream = recordingCanvas.captureStream(profile.fps);
+        outputRate = profile.fps;
       }
       const outputTrack = canvasStream.getVideoTracks()[0];
       if (!outputTrack || outputTrack.readyState !== 'live') throw new Error('无可用录像画面');
@@ -1900,7 +1993,11 @@
       const combined = new MediaStream([
         ...canvasStream.getVideoTracks(), ...audioTracks,
       ]);
-      const candidates = CaptureEngine.mimeCandidates(size, audioTracks.length > 0, MediaRecorder);
+      try {
+        const rate = outputTrack.getSettings?.().frameRate;
+        if (Number.isFinite(rate) && rate > 0) outputRate = rate;
+      } catch (_) { /* Some canvas tracks only expose dimensions. */ }
+      const candidates = CaptureEngine.mimeCandidates(size, audioTracks.length > 0, MediaRecorder, outputRate);
       // isTypeSupported is advisory: Safari may still reject a codec at construction/start.
       let session = null;
       let lastFormatError = null;
@@ -1920,6 +2017,7 @@
           candidate.ondataavailable = event => {
             if (candidateSession !== recordingSession || candidateSession.finished) return;
             if (event.data?.size) {
+              candidateSession.lastPacketAt = performance.now();
               candidateSession.chunks.push(event.data);
               // An unavailable, full or slow recovery store never blocks the live encoder.
               try { candidateSession.recovery?.append(event.data, candidate.mimeType); }
@@ -1973,7 +2071,17 @@
       const renderLost = () => {
         if (recordingSession === session && isRecording) stopRecording('render-error');
       };
+      let outputMutedAt = null;
+      const updateOutputStatus = () => {
+        if (!outputTrack.muted) { outputMutedAt = null; return; }
+        if (outputMutedAt !== null) return;
+        outputMutedAt = performance.now();
+        session.outputMuted = true;
+        updateContinuationOffer(session);
+      };
       outputTrack.addEventListener('ended', renderLost);
+      outputTrack.addEventListener('mute', updateOutputStatus);
+      outputTrack.addEventListener('unmute', updateOutputStatus);
       recordingCanvas.addEventListener('contextlost', renderLost);
       let audioWasActive = false;
       const updateAudioStatus = () => {
@@ -1986,15 +2094,19 @@
         audioWasActive = active;
         const status = $('recording-audio-status');
         if (status) {
-          status.textContent = active ? '麦克风开' : audioTracks.length ? '音频中断' : '无声';
-          status.dataset.state = active ? 'active' : 'silent';
+          textIfChanged(status, active ? '麦克风开' : audioTracks.length ? '音频中断' : '无声');
+          const state = active ? 'active' : 'silent';
+          if (status.dataset.state !== state) status.dataset.state = state;
         }
       };
+      session.checkAudio = updateAudioStatus;
       for (const track of audioTracks) {
         for (const event of ['mute', 'unmute', 'ended']) track.addEventListener(event, updateAudioStatus);
       }
       session.releaseTrackListeners = () => {
         outputTrack.removeEventListener('ended', renderLost);
+        outputTrack.removeEventListener('mute', updateOutputStatus);
+        outputTrack.removeEventListener('unmute', updateOutputStatus);
         recordingCanvas?.removeEventListener('contextlost', renderLost);
         for (const track of audioTracks) {
           for (const event of ['mute', 'unmute', 'ended']) track.removeEventListener(event, updateAudioStatus);
@@ -2012,13 +2124,22 @@
       }
       const startedAt = performance.now();
       const reportProgress = () => {
-        const elapsed = performance.now() - startedAt;
+        const now = performance.now();
+        const elapsed = now - startedAt;
         const used = session.recordedBytes / (1024 * 1024);
         const progress = Math.min(1, Math.max(elapsed / MAX_RECORDING_MS, session.recordedBytes / MAX_RECORDING_BYTES));
         updateContinuationOffer(session, elapsed);
         const status = $('capture-status');
+        // timeslice is advisory. A late chunk alone is not proof of failure:
+        // let the user check the file without forcing a stop or a restart.
+        const delayed = now - (session.lastPacketAt ?? startedAt) >= 8000;
+        if (delayed && !session.delayWarning && !session.limitWarned) {
+          session.delayWarning = true;
+          showToast('录像数据返回较慢，请停录后检查画面');
+        }
         status.textContent = session.limitWarned ? '即将自动结束 · 请留意' :
-          (recoveryAt !== null ? '正在恢复画面…' :
+          delayed ? '等待录像数据 · 请检查' :
+          (recoveryAt !== null || outputMutedAt !== null ? '正在恢复画面…' :
             `${next ? '第 2 段' : inspection.stage === 'after' ? '交车后' : '接车前'} · ${used ? used.toFixed(1) + ' / 64 MiB' : '录像中'}`);
         $('mode-bar').style.setProperty('--progress', `${progress * 100}%`);
         $('mode-bar').classList.toggle('near-limit', session.limitWarned);
@@ -2032,6 +2153,7 @@
         if (!isRecording || session !== recordingSession) return;
         seconds = Math.floor((performance.now() - startedAt) / 1000);
         timerDisplay.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+        if (!$('panel-stop').hidden) $('panel-elapsed').textContent = timerDisplay.textContent;
         if (MAX_RECORDING_MS - (performance.now() - startedAt) <= 30000) warnRecordingLimit(session);
         reportProgress();
       }, 1000);
@@ -2050,7 +2172,7 @@
         // Seed the encoder even if the camera does not send another callback soon.
         if (!previewInk || !inkContext || inkContext.isContextLost?.()) throw new Error('水印不可用');
         drawVideoFrame(recordingCtx, size.width, size.height);
-        recordingCtx.drawImage(watermark, ...previewInk, ...previewInk);
+        recordingCtx.drawImage(watermark, previewInk.left, previewInk.top);
         session.compositedFrames++;
         lastDrawAt = lastCheckAt = performance.now();
         watermarkSecond = Math.floor(Date.now() / 1000);
@@ -2061,6 +2183,32 @@
       cleanupRecording();
       showToast('录像启动失败，请重试');
     }
+  }
+
+  // Mobile browsers can suspend final dataavailable/stop delivery while hidden.
+  // Release the physical inputs as usual. Only the encoder's final callbacks
+  // need extra time. One grace period prevents repeated tab switches from
+  // indefinitely postponing the save of already collected chunks.
+  function waitForFinalData(session) {
+    const stopped = performance.now();
+    let wasHidden = false;
+    const arm = delay => {
+      clearTimeout(session.stopTimeout);
+      session.stopTimeout = setTimeout(() => finishRecording(session, true), delay);
+    };
+    session.finalDataVisibility = hidden => {
+      if (wasHidden === hidden) return;
+      const elapsed = performance.now() - stopped;
+      if (hidden) {
+        wasHidden = true;
+        arm(Math.max(0, 15000 - elapsed));
+      } else {
+        session.finalDataVisibility = null;
+        arm(Math.max(2000, 5000 - elapsed));
+      }
+    };
+    if (session.stopReason === 'background' || document.hidden) session.finalDataVisibility(true);
+    else arm(5000);
   }
 
   function stopRecording(reason = 'manual') {
@@ -2077,6 +2225,18 @@
     const session = recordingSession;
     if (!session || session.finished) return;
     if (recordingFinishing) return;
+    // A stopped audio track need not dispatch ended. Check before we stop
+    // our own microphone, even during the first second of a recording.
+    session.checkAudio?.();
+    if (reason === 'manual' || normalBoundary(reason)) {
+      const output = canvasStream?.getVideoTracks()[0];
+      const input = stream?.getVideoTracks()[0];
+      if (['paused', 'inactive'].includes(session.recorder.state)) reason = 'encoder-error';
+      else if (!input?.enabled || input.readyState !== 'live') reason = 'camera-interrupted';
+      else if (!output?.enabled || output.readyState !== 'live') reason = 'render-error';
+      if (output?.muted) session.outputMuted = true;
+      if (input?.muted) session.cameraMuted = true;
+    }
     session.stopReason ||= reason;
     if (['camera-interrupted', 'encoder-error', 'render-error', 'frame-stalled'].includes(reason)) session.failed = true;
     endCaptureContext(session.captureContext);
@@ -2097,10 +2257,15 @@
     clearTimeout(session.durationTimeout);
     clearTimeout(session.dataTimeout);
     // iOS 编码器中断后可能没有最终事件；保留已返回片段并解除忙碌状态。
-    session.stopTimeout = setTimeout(() => finishRecording(session, true), 5000);
+    waitForFinalData(session);
     if (session.recorder.state !== 'inactive') {
       try { session.recorder.stop(); }
-      catch (error) { finishRecording(session, true); }
+      catch (error) {
+        // An asynchronous encoder failure can queue the last data event just
+        // before stop() notices the recorder is already inactive.
+        session.failed = true;
+        if (session.recorder.state !== 'inactive') finishRecording(session, true);
+      }
     }
     mic?.getTracks().forEach(track => track.stop());
     // The encoder owns a separate composite canvas track. The actual camera
@@ -2392,6 +2557,34 @@
     }
   }
 
+  // A fragmented MP4 may initially report only its first fragment, or an
+  // absolute media timestamp. Do not store either as the album duration.
+  function playbackTimeMismatch(evidence, duration) {
+    const elapsed = evidence?.elapsedMs;
+    return validGalleryDuration(duration) && Number.isFinite(elapsed) && elapsed > 0 &&
+      Math.abs(elapsed - duration * 1000) > Math.max(1500, elapsed * .1);
+  }
+
+  // Only flag observable problems. A canvas draw count is not a measurement
+  // of the encoded frame rate, and missing metadata is common in older files.
+  function recordingWarning(evidence, duration) {
+    const details = evidence?.recording;
+    const elapsed = evidence?.elapsedMs;
+    if (!details || !Number.isFinite(elapsed) || elapsed <= 0) return '';
+    if (playbackTimeMismatch(evidence, duration)) {
+      return elapsed > duration * 1000 ? '回放显示的时长比拍摄短，请核对结尾，必要时补拍。' :
+        '回放时长异常，请另存原文件并核对画面和声音。';
+    }
+    if (details.interrupted || details.cameraMuted || details.outputMuted || details.frameRecoveryAttempted) return '';
+    if (details.stopReason === 'manual' && elapsed < 1000) return '录像不足 1 秒，请确认拍到了破损处。';
+    if (details.maxCompositorGapMs >= 900) return '画面曾长时间停顿，请回放检查破损处。';
+    if (elapsed >= 5000 && Number.isFinite(details.compositedFrames) &&
+        details.compositedFrames < elapsed / 1000 * Math.min(14, details.targetFrameRate * .6)) {
+      return '拍摄时画面更新较慢，请回放检查。补拍时尽量稳住手机。';
+    }
+    return '';
+  }
+
   async function showPreview(item, captured = null) {
     if (deletingMedia.has(item.id)) { showToast('正在删除此作品，请稍候'); return; }
     pauseGalleryThumbnails();
@@ -2421,11 +2614,13 @@
       container.replaceChildren();
       const media = document.createElement(item.type === 'photo' ? 'img' : 'video');
       let previewFailed = !previewURL;
+      let playbackInfo = '';
       if (item.type === 'video') {
         media.controls = true;
         media.playsInline = true;
         const saveDuration = () => {
           if (generation !== previewGeneration || !validGalleryDuration(media.duration)) return;
+          if (playbackTimeMismatch(record.evidence, media.duration)) return;
           media.removeEventListener('durationchange', saveDuration);
           media.removeEventListener('loadedmetadata', saveDuration);
           if (media.duration !== record.durationSeconds) {
@@ -2464,14 +2659,30 @@
       let originalMissing = false;
       // Keep the original one user gesture away. On share-capable devices
       // prioritize the system Photos action unless the local write failed.
-      const canSaveToPhotos = canShareMedia(record) && !pendingMedia.has(item.id);
+      const supportsPhotos = canShareMedia(record);
+      let canSaveToPhotos = supportsPhotos && !pendingMedia.has(item.id);
       const downloadButton = addButton('下载原文件', canSaveToPhotos ? 'secondary' : 'primary', 'download', () => downloadFile(record));
       const shareRecord = toAlbum => {
         if (sharing || deleting) return;
         if (pendingMediaWrites.has(item.id)) { showToast('正在存入本机，请稍后分享'); return; }
-        const sharingFile = shareMedia(record, toAlbum);
+        // Some system sheets close without settling the browser promise.
+        // Keep the original in place and let the user unlock this attempt
+        // without a reload or a second automatic sharing request.
+        let resumeButton, release;
+        const dismissed = new Promise(resolve => { release = resolve; });
+        const sharingFile = shareMedia(record, toAlbum, dismissed);
+        const timeout = setTimeout(() => {
+          if (generation !== previewGeneration || !sharing) return;
+          resumeButton = addButton('系统菜单已关闭，恢复操作', 'retry', 'arrow-left', () => release(false));
+          actions.prepend(resumeButton);
+          actions.scrollTop = 0;
+        }, 6000);
         updateSaveState();
-        return sharingFile.finally(updateSaveState);
+        return sharingFile.finally(() => {
+          clearTimeout(timeout);
+          resumeButton?.remove();
+          updateSaveState();
+        });
       };
       const shareButton = addButton('分享', 'secondary', 'share', () => shareRecord(false));
       const albumButton = addButton('存入相册', canSaveToPhotos ? 'primary' : 'secondary', 'image', () => shareRecord(true));
@@ -2561,6 +2772,13 @@
         if (generation !== previewGeneration) return;
         const pending = pendingMedia.has(item.id);
         const saving = pendingMediaWrites.has(item.id);
+        const preferPhotos = supportsPhotos && !pending && !originalMissing;
+        if (preferPhotos !== canSaveToPhotos) {
+          canSaveToPhotos = preferPhotos;
+          downloadButton.className = 'action-btn ' + (preferPhotos ? 'secondary' : 'primary');
+          albumButton.className = 'action-btn ' + (preferPhotos ? 'primary' : 'secondary');
+          actions.insertBefore(albumButton, preferPhotos ? downloadButton : detailButton);
+        }
         summary.textContent = `${originalMissing ? '仅本页副本' : saving ? '正在保存' : pending ? '待保存' : '已存本机'} · ${size}`;
         summary.toggleAttribute('data-warning', pending || originalMissing);
         const failure = saveFailures.get(record);
@@ -2572,10 +2790,14 @@
         tip.textContent = warning + (originalMissing ? '本机相册中已找不到这份原件。关闭前请先下载原文件。'
           : saving ? '正在写入，请勿刷新或关闭。'
           : pending ? `${reason}尚未存入本机，刷新或关闭会丢失。请先下载原文件，再重试保存。`
-          : (canSaveToPhotos ? `请在系统菜单选择“${item.type === 'photo' ? '存储图像' : '存储视频'}”。` : '') +
+          : playbackInfo + (canSaveToPhotos ? `请在系统菜单选择“${item.type === 'photo' ? '存储图像' : '存储视频'}”。` : '') +
             '当前仅保存在网页相册。举证请保留原文件和校验记录。');
         if (retryButton) {
-          if (!pending) retryButton.remove();
+          if (!pending) {
+            retryButton.remove();
+            retryButton = null;
+            actions.insertBefore(tip, evidenceButton);
+          }
           else {
             retryButton.disabled = saving || sharing || deleting;
             retryButton.querySelector('span').textContent = saving ? '正在存入本机…' : '重试存入本机';
@@ -2597,9 +2819,6 @@
           if (generation !== previewGeneration || token !== query || deleting) return;
           originalMissing = !exists;
           if (originalMissing) {
-            downloadButton.className = 'action-btn primary';
-            albumButton.className = 'action-btn secondary';
-            actions.prepend(downloadButton);
             actions.scrollTop = 0;
             showToast('相册原件已不在，请在关闭前下载备份');
           }
@@ -2650,20 +2869,40 @@
           stopNote += '录制曾中断，当前片段可能不完整，请检查画面和播放。';
         }
         if (record.evidence?.continuation?.previousId && Number.isFinite(record.evidence.continuation.gapMs)) {
-          stopNote += `这是第 2 段，与上一段间隔约 ${(record.evidence.continuation.gapMs / 1000).toFixed(1)} 秒。两段已分开记录。`;
+          const gap = record.evidence.continuation.gapMs;
+          const wait = gap < 100 ? '不到 0.1 秒' : `约 ${(gap / 1000).toFixed(1)} 秒`;
+          stopNote += `这是第 2 段，续录等待${wait}。两段分开保存，请核对交接处。`;
         }
-        if ((recordingDetails?.cameraMuted || recordingDetails?.frameRecoveryAttempted) && recordingDetails.stopReason !== 'frame-stalled') {
+        if ((recordingDetails?.cameraMuted || recordingDetails?.outputMuted || recordingDetails?.frameRecoveryAttempted) && recordingDetails.stopReason !== 'frame-stalled') {
           stopNote += '画面曾停顿，请检查视频是否连贯。';
         }
         if (recordingDetails?.audioInterrupted) stopNote += '录音曾中断，请检查声音是否完整。';
         else if (recordingDetails?.microphoneTrackPresent === false) stopNote += '本段未录入麦克风声音。';
       }
-      if (stopNote) {
+      if (item.type === 'video') {
         const note = document.createElement('div');
         note.className = 'preview-recording-hint';
-        note.textContent = stopNote;
-        if (recordingDetails?.interrupted || recordingDetails?.stopReason !== 'manual') actions.prepend(note);
-        else actions.insertBefore(note, tip);
+        note.setAttribute('role', 'status');
+        const checkPlayback = () => {
+          if (generation !== previewGeneration) return;
+          const time = playbackTimeMismatch(record.evidence, media.duration) ? '' : durationLabel(media.duration);
+          const info = media.videoWidth && media.videoHeight && time
+            ? `回放 ${time} · ${media.videoWidth} × ${media.videoHeight}。` : '';
+          if (info !== playbackInfo) { playbackInfo = info; updateSaveState(); }
+          const warning = media.readyState >= 2 && !media.videoWidth ?
+            '回放未读到视频画面，请另存原文件检查，必要时补拍。' : recordingWarning(record.evidence, media.duration);
+          const message = warning + stopNote;
+          if (!message) { note.remove(); return; }
+          if (note.isConnected && note.textContent === message) return;
+          note.textContent = message;
+          if (warning || recordingDetails?.interrupted || recordingDetails?.stopReason !== 'manual') actions.prepend(note);
+          else actions.insertBefore(note, tip);
+        };
+        media.addEventListener('loadedmetadata', checkPlayback);
+        media.addEventListener('loadeddata', checkPlayback);
+        media.addEventListener('resize', checkPlayback);
+        media.addEventListener('durationchange', checkPlayback);
+        checkPlayback();
       }
     } catch (error) {
       if (generation !== previewGeneration) return;
@@ -2728,7 +2967,7 @@
     return Boolean(shareableFile(item));
   }
 
-  async function shareMedia(item, toAlbum) {
+  async function shareMedia(item, toAlbum, dismissed) {
     if (sharing) return;
     const file = shareableFile(item);
     if (!file) {
@@ -2739,8 +2978,9 @@
     try {
       // File 已经在打开预览时读入，避免异步读库丢失 Safari 用户手势。
       if (toAlbum) showToast(item.type === 'photo' ? '请在系统菜单选择“存储图像”' : '请在系统菜单选择“存储视频”');
-      await navigator.share({ files: [file], title: '简单水印相机' });
-      showToast('分享窗口已关闭，请在照片或目标应用中确认保存');
+      const result = navigator.share({ files: [file], title: '简单水印相机' });
+      const completed = await Promise.race([Promise.resolve(result).then(() => true), dismissed]);
+      showToast(completed ? '分享窗口已关闭，请在照片或目标应用中确认保存' : '已恢复操作，请核对照片或下载原文件');
     } catch (error) {
       showToast(error?.name === 'AbortError' ? '已取消分享，原文件仍在' : '分享未完成，请点击「下载原文件」重试');
     } finally {
@@ -2817,7 +3057,8 @@
       const result = await VideoThumbnails.fromBlob(record.blob, { signal: job.controller.signal });
       if (job.controller.signal.aborted || !galleryThumbnailsWanted()) return;
       if (!result.thumbnail) thumbnailFailures.add(id);
-      await saveMediaPresentation(id, result);
+      await saveMediaPresentation(id, playbackTimeMismatch(record.evidence, result.durationSeconds)
+        ? { thumbnail: result.thumbnail } : result);
     } catch (_) {
       if (!job.controller.signal.aborted) thumbnailFailures.add(id);
     } finally {
@@ -3001,11 +3242,17 @@
 
   const panelReturnFocus = new Map();
   function showPanel(id) {
-    if (id === 'gallery-panel' && (isRecording || recordingStarting || recordingFinishing || isCapturing)) {
+    if ((id === 'gallery-panel' && isRecording) || recordingStarting || recordingFinishing || isCapturing) {
       showToast('请等待当前拍摄保存完成'); return;
     }
     panelReturnFocus.set(id, document.activeElement);
     syncAccessibility();
+    // Keep manual location refresh available during recording without hiding
+    // the only way to stop. No panel can cover a pending mic decision or save.
+    if (id === 'watermark-panel' && isRecording) {
+      $('panel-elapsed').textContent = timerDisplay.textContent;
+      $('panel-stop').hidden = false;
+    }
     $(`${id}-overlay`).classList.add('show');
     $(id).classList.add('show');
     $(id).querySelector('[data-close-panel]').focus({ preventScroll: true });
@@ -3015,12 +3262,15 @@
       loadGallery();
     }
   }
-  function hidePanel(id) {
-    if (id === 'watermark-panel') $('map-input').value = '';
+  function hidePanel(id, returnTo = panelReturnFocus.get(id)) {
     const restoreFocus = $(id).contains(document.activeElement);
+    if (id === 'watermark-panel') {
+      $('map-input').value = '';
+      $('panel-stop').hidden = true;
+    }
     $(`${id}-overlay`).classList.remove('show');
     $(id).classList.remove('show');
-    if (restoreFocus) panelReturnFocus.get(id)?.focus({ preventScroll: true });
+    if (restoreFocus) returnTo?.focus({ preventScroll: true });
     panelReturnFocus.delete(id);
     if (id === 'gallery-panel') {
       pauseGalleryThumbnails();
@@ -3036,6 +3286,8 @@
   function syncAccessibility() {
     const locked = isRecording || recordingStarting || recordingFinishing || isCapturing;
     const pending = recordingFinishing || isCapturing;
+    $('btn-settings').disabled = recordingStarting || pending;
+    if (!isRecording && !$('panel-stop').hidden) hidePanel('watermark-panel', shutterBtn);
     $('mode-bar').classList.toggle('busy', locked);
     if (!isRecording) {
       extendButton.hidden = true;
@@ -3054,7 +3306,7 @@
       $('capture-status').textContent = continuation ? '已停录 · 存好后续录一段' : recordingStarting ? '准备录像中 · 点快门取消' :
         pending ? '正在保存，请勿关闭' : '';
     }
-    $('watermark-panel').querySelectorAll('input, button:not([data-close-panel]):not([data-jump]):not(#btn-refresh-location):not(#location-summary):not(#btn-camera-fit)').forEach(control => { control.disabled = locked; });
+    $('watermark-panel').querySelectorAll('input, button:not([data-close-panel], [data-jump], #panel-stop, #btn-refresh-location, #location-summary, #btn-camera-fit)').forEach(control => { control.disabled = locked; });
     document.querySelectorAll('.toggle').forEach(button => {
       button.setAttribute('aria-pressed', String(button.classList.contains('on')));
     });
@@ -3121,6 +3373,57 @@
     refresh();
   }
 
+  function fitSettingsKeyboard(panel) {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const header = panel.querySelector('.sheet-header');
+    let frame = 0, initialHeight = 0, initialWidth = 0;
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(fit);
+    }
+    function fit() {
+      frame = 0;
+      const field = document.activeElement;
+      const editing = field?.tagName === 'INPUT' && panel.contains(field) && panel.classList.contains('show');
+      if (!editing) {
+        viewport.removeEventListener('resize', schedule);
+        viewport.removeEventListener('scroll', schedule);
+        initialHeight = 0;
+      } else if (initialWidth !== innerWidth) {
+        // A rotation changes the available height even with no keyboard.
+        initialWidth = innerWidth;
+        initialHeight = innerHeight;
+      }
+      // Safari may pan the visual viewport without resizing the layout viewport.
+      // Leave normal browser chrome, hardware keyboards and pinch zoom alone.
+      const height = Math.floor(viewport.height);
+      const compact = editing && viewport.scale <= 1.05 && height + 80 < Math.max(initialHeight, innerHeight);
+      if (!compact && !panel.classList.contains('editing')) return;
+      panel.classList.toggle('editing', compact);
+      panel.style.setProperty('--input-offset', compact ? Math.max(0, Math.ceil(viewport.offsetTop)) + 'px' : '');
+      panel.style.setProperty('--input-height', compact ? height + 'px' : '');
+      if (!editing) return;
+      const rect = field.getBoundingClientRect();
+      const top = header.getBoundingClientRect().bottom + 6;
+      const bottom = panel.getBoundingClientRect().bottom - 8;
+      if (rect.bottom > bottom) panel.scrollTop += Math.ceil(rect.bottom - bottom);
+      else if (rect.top < top) panel.scrollTop -= Math.ceil(top - rect.top);
+    }
+    panel.addEventListener('focusin', event => {
+      if (event.target.tagName !== 'INPUT') return;
+      if (!initialHeight) {
+        initialWidth = innerWidth;
+        initialHeight = innerHeight;
+        viewport.addEventListener('resize', schedule);
+        viewport.addEventListener('scroll', schedule);
+      }
+      schedule();
+    });
+    panel.addEventListener('focusout', event => {
+      if (event.target.tagName === 'INPUT') schedule();
+    });
+  }
+
   function initSettings() {
     initMapOptions();
     $('quick-quality').addEventListener('click', () => {
@@ -3139,6 +3442,7 @@
       updateWatermarkOverlay();
     });
     const panel = $('watermark-panel');
+    fitSettingsKeyboard(panel);
     const jumps = [...panel.querySelectorAll('[data-jump]')];
     const sections = jumps.map(button => $(button.dataset.jump));
     function markSection(id) {
@@ -3288,7 +3592,7 @@
         wmState.manualAddr = $('manual-addr-input').value.trim();
       }
       if (wmState.useManualAddr && wmState.usePoi) {
-        selectPoi('');
+        selectPoi(null);
         renderPoiList();
       }
       updateWatermarkOverlay();
@@ -3309,7 +3613,7 @@
     // POI 附近地点开关
     $('toggle-poi').addEventListener('click', () => {
       if (locationService.getSnapshot().stale) { refreshLocation(); return; }
-      selectPoi(wmState.usePoi ? '' : nearByPois[0]?.name || '');
+      selectPoi(wmState.usePoi ? null : nearByPois[0] || null);
       renderPoiList();
       updateWatermarkOverlay();
     });
@@ -3356,6 +3660,7 @@
 
     // 设置按钮（完整设置）
     $('btn-settings').addEventListener('click', () => showPanel('watermark-panel'));
+    $('panel-stop').addEventListener('click', () => { if (isRecording) stopRecording(); });
 
     // 预览关闭
     $('preview-close').addEventListener('click', closePreview);
@@ -3462,6 +3767,7 @@
     $('map-input').value = '';
     pauseGalleryThumbnails();
     stopRecording('background');
+    recordingSession?.finalDataVisibility?.(true);
     releaseCamera();
     $('preview-media-container').querySelector('video')?.pause();
     locationNeedsResume = true;
@@ -3469,6 +3775,7 @@
     evidenceExportController?.abort();
   }
   function resumeCamera() {
+    if (!document.hidden) recordingSession?.finalDataVisibility?.(false);
     recheckPreview?.();
     startCamera();
     observeGalleryThumbnails();
